@@ -16,13 +16,13 @@ const app = { ...base, latestN: 2 };
 
 const CASES = {
   'static-latest': () => staticPage(base),
-  'static-pinned': () => staticPage({ ...base, latest: false }),
+  'static-pinned': () => staticPage({ ...base, latest: false, latestUrl: '../../a/abc/?a=1&b="2"' }),
   'app-running-latest': () => appPage({ ...app, state: { status: 'running' } }),
   'app-stopped-error': () => appPage({ ...app, state: { status: 'stopped', error: 'boom <b>&"' } }),
   'app-installing': () => appPage({ ...app, state: { status: 'installing' } }),
   'app-starting': () => appPage({ ...app, state: { status: 'starting' } }),
   'app-failed': () => appPage({ ...app, state: { status: 'failed', error: 'exited with code 4' } }),
-  'app-running-not-latest': () => appPage({ ...app, latest: false, state: { status: 'running' } }),
+  'app-running-not-latest': () => appPage({ ...app, latest: false, latestUrl: '../../a/abc/', state: { status: 'running' } }),
   'app-pinned-not-running': () => appPage({ ...app, latest: false, latestN: 3, state: { status: 'stopped' } }),
 };
 
@@ -55,14 +55,16 @@ test("the download page's bar has the back link, title and badge, and no Downloa
   assert.match(html.slice(bar.length + html.indexOf(bar)), /<a class="btn primary" href="\.\.\/\.\.\/dl\/abc\/2">Download<\/a>/);
 });
 
-test('latest markdown and download pages put the update notice right after the bar, before the content; pinned ones have neither', () => {
+test('latest and pinned markdown and download pages put the update notice right after the bar, before the content; only pinned ones carry data-latest-url', () => {
   for (const render of [markdownPage, downloadPage]) {
-    const latest = render({ ...mdProps, latest: true });
-    const top = /<div class="page-top">([\s\S]*?)<\/div>\n<main/.exec(latest);
-    assert.ok(top, 'the bar and notice share one top container before <main>');
-    assert.ok(top[1].trimStart().startsWith(barOf(latest)), 'the bar leads the container');
-    assert.match(top[1].trimStart().slice(barOf(latest).length), /^\s*<div class="update-notice"[^>]* role="status"><\/div>\s*$/);
-    const pinned = render({ ...mdProps, latest: false });
-    assert.doesNotMatch(pinned, /role="status"|update-check\.js/);
+    for (const latest of [true, false]) {
+      const html = render({ ...mdProps, latest, latestUrl: latest ? undefined : '../../a/abc/' });
+      const top = /<div class="page-top">([\s\S]*?)<\/div>\n<main/.exec(html);
+      assert.ok(top, 'the bar and notice share one top container before <main>');
+      assert.ok(top[1].trimStart().startsWith(barOf(html)), 'the bar leads the container');
+      assert.match(top[1].trimStart().slice(barOf(html).length), /^\s*<div class="update-notice"[^>]* role="status"><\/div>\s*$/);
+      assert.match(html, /update-check\.js/);
+      assert.equal(/data-latest-url="\.\.\/\.\.\/a\/abc\/"/.test(html), !latest);
+    }
   }
 });

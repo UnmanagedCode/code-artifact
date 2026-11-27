@@ -36,6 +36,7 @@ function fakeEl(tag) {
     set textContent(v) { el._text = String(v); el.children = []; },
     get textContent() { return el._text + el.children.map((c) => c.textContent).join(''); },
     buttons() { return [...(el.tag === 'button' ? [el] : []), ...el.children.flatMap((c) => c.buttons())]; },
+    links() { return [...(el.tag === 'a' ? [el] : []), ...el.children.flatMap((c) => c.links())]; },
   };
   return el;
 }
@@ -44,14 +45,14 @@ const resp = (status, body) => ({ status, ok: status < 400, json: async () => { 
 const record = (...ns) => ({ id: 'demo-abc123', versions: ns.map((n) => ({ n })) });
 
 /** Runs update-check.js on a page showing `shown` (null: no update attributes, as on a pinned page). `answers` queues fetch outcomes. */
-function load({ shown = 1, answers = [], hidden = false, container = true } = {}) {
+function load({ shown = 1, answers = [], hidden = false, container = true, latestUrl = null } = {}) {
   const timers = fakeTimers();
   const notice = fakeEl('div');
   const fetched = [];
   const queue = [...answers];
   const listeners = [];
   const reloads = [];
-  const attrs = shown === null ? {} : { 'data-update-api': '../../api/artifacts/demo-abc123', 'data-shown-version': String(shown) };
+  const attrs = shown === null ? {} : { 'data-update-api': '../../api/artifacts/demo-abc123', 'data-shown-version': String(shown), ...(latestUrl ? { 'data-latest-url': latestUrl } : {}) };
   const document = {
     hidden,
     addEventListener: (type, fn) => { if (type === 'visibilitychange') listeners.push(fn); },
@@ -62,10 +63,18 @@ function load({ shown = 1, answers = [], hidden = false, container = true } = {}
   const fetch = (url, opts) => {
     fetched.push({ url, opts });
     const next = queue.shift();
-    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    if (next instanceof Error) return Promise.reject(next);
+    if (!opts?.signal) return Promise.resolve(next);
+    // A request honours its abort signal, as fetch does.
+    return new Promise((resolve, reject) => {
+      const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (opts.signal.aborted) return reject(abortError());
+      opts.signal.addEventListener('abort', () => reject(abortError()));
+      Promise.resolve(next).then(resolve, reject);
+    });
   };
   vm.runInNewContext(src, {
-    document, fetch, location: { reload: () => reloads.push(1) },
+    document, fetch, AbortController, location: { reload: () => reloads.push(1) },
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
   });
   return {
@@ -221,8 +230,8 @@ test('hidden at tick: no fetch, no timer; visibilitychange to visible fetches im
   assert.equal(p.timers.count, 1);
 });
 
-// Pins: a page without the update attributes (pinned) or without the container is inert.
-test('no data-update-api (pinned) or no container: no fetch and no timer', async () => {
+// Pins: a page without the update attributes or without the container is inert.
+test('no data-update-api or no container: no fetch and no timer', async () => {
   for (const opts of [{ shown: null }, { container: false }]) {
     const p = load(opts);
     assert.equal(p.timers.count, 0);
@@ -231,11 +240,63 @@ test('no data-update-api (pinned) or no container: no fetch and no timer', async
   }
 });
 
+const LATEST = '../../../../a/x/';
+
+// Pins: a pinned view is told about newer versions with a link to the latest URL, and never switches or reloads by itself.
+test('pinned page: a newer version shows a notice with one View latest link to data-latest-url; nothing reloads', async () => {
+  const p = load({ shown: 5, latestUrl: LATEST, answers: [resp(200, record(5, 6))] });
+  await p.tick();
+  assert.match(p.notice.textContent, /v6/);
+  const links = p.notice.links();
+  assert.equal(links.length, 1);
+  assert.equal(links[0].attrs.href, LATEST);
+  assert.equal(p.notice.buttons().length, 0);
+  assert.equal(p.reloads.length, 0);
+  assert.equal(p.timers.count, 1);
+});
+
+// Pins: from a pinned page the way out of a deleted version is the latest URL, never a reload (which would 404).
+test("pinned page: shown version deleted → 'v<n> was deleted.' with a link to the latest URL", async () => {
+  const p = load({ shown: 3, latestUrl: LATEST, answers: [resp(200, record(1, 2))] });
+  await p.tick();
+  assert.match(p.notice.textContent, /v3 was deleted/);
+  assert.match(p.notice.textContent, /v2/);
+  const links = p.notice.links();
+  assert.equal(links.length, 1);
+  assert.equal(links[0].attrs.href, LATEST);
+  assert.equal(p.notice.buttons().length, 0);
+  assert.equal(p.reloads.length, 0);
+});
+
+// Pins: no notice while the pinned version is the latest.
+test('pinned page: current → empty region, polling continues', async () => {
+  const p = load({ shown: 2, latestUrl: LATEST, answers: [resp(200, record(1, 2))] });
+  await p.tick();
+  assert.equal(p.notice.children.length, 0);
+  assert.equal(p.timers.count, 1);
+});
+
+// Pins: no hung request can stop polling: it is aborted after a timeout and the next poll is scheduled.
+test('a request that never settles is aborted and polling resumes', async () => {
+  const p = load({ answers: [new Promise(() => {}), resp(200, record(1, 2))] });
+  p.timers.fire(); // request 1 starts; its abort timer is now pending
+  await flush();
+  assert.equal(p.fetched.length, 1);
+  assert.ok(p.fetched[0].opts.signal, 'the request carries an abort signal');
+  assert.equal(p.timers.count, 1, 'the abort timer only');
+  await p.tick(); // the abort fires: the request rejects and the next poll is scheduled
+  assert.equal(p.fetched[0].opts.signal.aborted, true);
+  assert.equal(p.timers.count, 1, 'next poll scheduled after the abort');
+  await p.tick();
+  assert.equal(p.fetched.length, 2);
+  assert.match(p.notice.textContent, /v2/);
+});
+
 // ---- server side ----
 
 const attr = (html, name) => new RegExp(` ${name}="([^"]*)"`).exec(html)?.[1];
 const hooks = (html) => ({
-  api: attr(html, 'data-update-api'), shown: attr(html, 'data-shown-version'),
+  api: attr(html, 'data-update-api'), shown: attr(html, 'data-shown-version'), latestUrl: attr(html, 'data-latest-url'),
   container: /data-role="update"/.test(html), script: /_page\/update-check\.js/.test(html),
 });
 
@@ -251,20 +312,48 @@ async function publishKinds(t, app) {
   return [['markdown', md, '/'], ['download', dl, '/'], ['static', st, '/docs/page.html'], ['app', ap, '/']];
 }
 
-// Pins: every kind's latest page carries the hooks, resolving (from any depth) to the record whose latest n it shows; pinned pages carry none.
-test('latest pages carry the update hooks that resolve to the record; pinned pages carry none', async (t) => {
+// Pins: every kind's latest and pinned pages carry the hooks, resolving (from any depth) to the record; a pinned page's data-latest-url leads to the latest URL of the same sub-path.
+test("latest and pinned pages carry the update hooks; a pinned page's data-latest-url resolves to the latest URL of the same sub-path", async (t) => {
   const app = await startApps(t);
   for (const [kind, art, sub] of await publishKinds(t, app)) {
     const page = `/a/${art.id}${sub}`;
     const h = hooks((await app.get(page)).text);
     assert.ok(h.api && h.shown && h.container && h.script, `${kind}: hooks present`);
+    assert.equal(h.latestUrl, undefined, `${kind}: a latest page has no data-latest-url`);
     const rec = await app.get(new URL(h.api, `${app.base}${page}`).pathname);
     assert.equal(rec.status, 200, kind);
     assert.equal(rec.data.id, art.id);
     assert.equal(String(rec.data.versions.at(-1).n), h.shown, `${kind}: shown is the latest n`);
-    const pinned = hooks((await app.get(`/a/${art.id}/v/1${sub}`)).text);
-    assert.deepEqual(pinned, { api: undefined, shown: undefined, container: false, script: false }, `${kind}: pinned`);
+    const pinnedPage = `/a/${art.id}/v/1${sub}`;
+    const pinned = hooks((await app.get(pinnedPage)).text);
+    assert.ok(pinned.api && pinned.container && pinned.script, `${kind}: pinned hooks present`);
+    assert.equal(pinned.shown, '1', `${kind}: pinned shows v1`);
+    assert.equal(new URL(pinned.latestUrl, `${app.base}${pinnedPage}`).pathname, page, `${kind}: latest url`);
   }
+});
+
+// Pins: a pinned page's query string is carried into data-latest-url, so the latest link opens the same sub-path and query (the entity-escaped attribute decodes back to the original).
+test('a pinned static page with a query string carries it into data-latest-url', async (t) => {
+  const app = await startApps(t);
+  const art = await publish(app, { path: await fixtureDir(t, { 'index.html': 'ONE', 'docs/page.html': 'P' }), title: 'Site' });
+  const pinnedPage = `/a/${art.id}/v/1/docs/page.html?x=1&y=2`;
+  const raw = hooks((await app.get(pinnedPage)).text).latestUrl;
+  assert.ok(raw, 'data-latest-url present');
+  const resolved = new URL(raw.replaceAll('&amp;', '&'), `${app.base}${pinnedPage}`);
+  assert.equal(resolved.pathname, `/a/${art.id}/docs/page.html`);
+  assert.equal(resolved.search, '?x=1&y=2');
+});
+
+// Pins: the end-to-end contract the pinned notice relies on: an older pinned page polls the record that reports the newer latest.
+test('a pinned page of an older version polls the record that reports the newer latest', async (t) => {
+  const app = await startApp(t);
+  const art = await publish(app, { path: await fixtureFile(t, 'a.md', '# one'), title: 'Md' });
+  await app.mcp('update_artifact', { artifact: art.id, path: await fixtureFile(t, 'b.md', '# two') });
+  const pinnedPage = `/a/${art.id}/v/1/`;
+  const h = hooks((await app.get(pinnedPage)).text);
+  assert.equal(h.shown, '1');
+  const rec = await app.get(new URL(h.api, `${app.base}${pinnedPage}`).pathname);
+  assert.equal(rec.data.versions.at(-1).n, 2);
 });
 
 // Pins: the contract the script polls: an update raises the latest n; deleting the artifact is 404 ARTIFACT_UNKNOWN.

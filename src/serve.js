@@ -184,21 +184,20 @@ export function contentRouter(getStore, apps) {
     if (!version) return plain(res, 404, 'Not found');
     const sub = pinned ? pinned[2] : rest;
     const dir = store.versionDir(id, version.n);
-    res.set('Cache-Control', pinned ? PINNED_CACHE : 'no-cache');
+    // Page HTML is always revalidated, so a template change reaches open pinned links; only raw/ content is immutable.
+    res.set('Cache-Control', 'no-cache');
 
     const prefix = rootPrefix(req.path);
-    const ctx = { prefix, id, project: record.project, version, latest: !pinned };
+    const search = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const ctx = { prefix, id, project: record.project, version, latest: !pinned, latestUrl: pinned ? `${prefix}a/${id}${sub}${search}` : undefined };
     if (record.kind === 'static') {
       // The site itself is served raw and pinned; this page is the plugin-rendered wrapper around it.
       if (!safeSegments(sub)) return plain(res, 404, 'Not found');
-      const search = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
       return res.type('html').send(staticPage({ ...ctx, frameSrc: `${prefix}raw/${id}/${version.n}${sub}${search}` }));
     }
     if (record.kind === 'app') {
-      // The page shows live status, so even a pinned one is never cached; the app itself is served at app/<id>/.
+      // The app itself is served at app/<id>/.
       if (!appSubOk(sub)) return plain(res, 404, 'Not found');
-      res.set('Cache-Control', 'no-cache');
-      const search = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
       const latestN = record.versions[record.versions.length - 1].n;
       return res.type('html').send(appPage({
         ...ctx, latestN, state: apps.status(id), frameSrc: `${prefix}app/${id}${sub}${search}`,

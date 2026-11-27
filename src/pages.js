@@ -26,21 +26,23 @@ const head = (prefix, title) => `<!doctype html>
 </head>
 `;
 
-// A latest page polls its artifact's record (assets/update-check.js); a pinned page is one immutable version and never does.
+// Every page polls its artifact's record (assets/update-check.js). A pinned page also carries `data-latest-url`, where its controls lead: a reload of a pinned URL would show the same version.
 // The live region is always rendered, empty and visually hidden by `:empty` (kept in the accessibility tree): a region inserted or unhidden at the moment of change is not announced.
-const updateAttrs = (prefix, id, n) => ` data-update-api="${escapeHtml(`${prefix}api/artifacts/${id}`)}" data-shown-version="${escapeHtml(n)}"`;
+const updateAttrs = (prefix, id, n, latestUrl) =>
+  ` data-update-api="${escapeHtml(`${prefix}api/artifacts/${id}`)}" data-shown-version="${escapeHtml(n)}"${latestUrl ? ` data-latest-url="${escapeHtml(latestUrl)}"` : ''}`;
 const UPDATE_NOTICE = '<div class="update-notice" data-role="update" role="status"></div>';
 const updateScript = (prefix) => `<script src="${prefix}_page/update-check.js" defer></script>\n`;
 
-function shell({ prefix, project, title, items, body, update = null }) {
-  return `${head(prefix, title)}<body${update ? updateAttrs(prefix, update.id, update.n) : ''}>
+function shell({ prefix, project, title, items, body, update }) {
+  return `${head(prefix, title)}<body${updateAttrs(prefix, update.id, update.n, update.latestUrl)}>
 <div class="page-top">
 ${bar(prefix, project, title, items)}
-${update ? `${UPDATE_NOTICE}\n` : ''}</div>
+${UPDATE_NOTICE}
+</div>
 <main class="page">
 ${body}
 </main>
-${update ? updateScript(prefix) : ''}</body>
+${updateScript(prefix)}</body>
 </html>
 `;
 }
@@ -63,16 +65,16 @@ const PREVIEW_IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 export const isPreviewImage = (name) => PREVIEW_IMAGE.test(name);
 
 /** The page for a markdown version: the header bar plus the sanitized, pre-rendered body. */
-export function markdownPage({ prefix, id, project, version, latest, rendered }) {
+export function markdownPage({ prefix, id, project, version, latest, latestUrl, rendered }) {
   const items = [badge(version, latest), `<a class="btn" href="${downloadLink(prefix, id, version.n)}">Download</a>`];
-  return shell({ prefix, project, title: version.title, items, body: `<article class="md">${rendered}</article>`, update: latest ? { id, n: version.n } : null });
+  return shell({ prefix, project, title: version.title, items, body: `<article class="md">${rendered}</article>`, update: { id, n: version.n, latestUrl } });
 }
 
 /**
  * The landing page for a download version; the attachment itself lives at dl/<id>/<n>.
  * An image version also previews inline, as an <img> of that same URL, so an SVG never runs script.
  */
-export function downloadPage({ prefix, id, project, version, latest }) {
+export function downloadPage({ prefix, id, project, version, latest, latestUrl }) {
   const preview = isPreviewImage(version.file)
     ? `<p class="preview"><img src="${downloadLink(prefix, id, version.n)}" alt="${escapeHtml(version.title)}"></p>\n`
     : '';
@@ -81,7 +83,7 @@ ${preview}<p class="file">${escapeHtml(version.file)}</p>
 <p class="meta">${formatBytes(version.bytes)} · published ${stamp(version.publishedAt)}</p>
 <p><a class="btn primary" href="${downloadLink(prefix, id, version.n)}">Download</a></p>
 </section>`;
-  return shell({ prefix, project, title: version.title, items: [badge(version, latest)], body, update: latest ? { id, n: version.n } : null });
+  return shell({ prefix, project, title: version.title, items: [badge(version, latest)], body, update: { id, n: version.n, latestUrl } });
 }
 
 /** What `_page/relay.js` reads: the viewed version and the session that published it (empty when none was recorded). */
@@ -92,12 +94,13 @@ const reportAttrs = (version, id) => ` data-artifact-id="${escapeHtml(id)}" data
 const relayScript = (prefix) => `<script src="${prefix}_page/relay.js"></script>`;
 
 /** The wrapper for a static version: a compact header bar over an iframe (`frameSrc`, a relative raw URL) that shows the site. */
-export function staticPage({ prefix, id, project, version, latest, frameSrc }) {
-  return `${head(prefix, version.title)}<body class="wrap"${reportAttrs(version, id)}${latest ? updateAttrs(prefix, id, version.n) : ''}>
+export function staticPage({ prefix, id, project, version, latest, latestUrl, frameSrc }) {
+  return `${head(prefix, version.title)}<body class="wrap"${reportAttrs(version, id)}${updateAttrs(prefix, id, version.n, latestUrl)}>
 ${relayScript(prefix)}
 ${bar(prefix, project, version.title, [badge(version, latest), `<a class="btn" href="${downloadLink(prefix, id, version.n)}">Download</a>`])}
-${latest ? `${UPDATE_NOTICE}\n` : ''}<iframe class="site" title="${escapeHtml(version.title)}" src="${escapeHtml(frameSrc)}"></iframe>
-${latest ? updateScript(prefix) : ''}</body>
+${UPDATE_NOTICE}
+<iframe class="site" title="${escapeHtml(version.title)}" src="${escapeHtml(frameSrc)}"></iframe>
+${updateScript(prefix)}</body>
 </html>
 `;
 }
@@ -115,7 +118,7 @@ const STATE_TEXT = {
  * Every page's header starts with a link back to the overview list for the artifact's project.
  * A version other than the latest never runs: it gets a notice and a link to the latest.
  */
-export function appPage({ prefix, id, project, version, latest, latestN, state, frameSrc }) {
+export function appPage({ prefix, id, project, version, latest, latestUrl, latestN, state, frameSrc }) {
   const runs = version.n === latestN;
   const title = escapeHtml(version.title);
   const versionBadge = badge(version, latest);
@@ -144,15 +147,16 @@ ${bar(prefix, project, version.title, [versionBadge, links])}
 <p><button type="button" class="btn primary" data-role="start"${active ? ' hidden' : ''}>Start</button></p>
 <pre class="log" data-role="log" aria-label="App log"></pre>
 </section>`;
-  return `${head(prefix, version.title)}<body class="wrap app" data-api="${prefix}api/apps/${id}" data-frame-src="${escapeHtml(frameSrc)}" data-title="${title}" data-status="${state.status}"${reportAttrs(version, id)}${latest ? updateAttrs(prefix, id, version.n) : ''}>
+  return `${head(prefix, version.title)}<body class="wrap app" data-api="${prefix}api/apps/${id}" data-frame-src="${escapeHtml(frameSrc)}" data-title="${title}" data-status="${state.status}"${reportAttrs(version, id)}${updateAttrs(prefix, id, version.n, latestUrl)}>
 ${relayScript(prefix)}
 ${bar(prefix, project, version.title, [versionBadge, `<span class="badge status" data-role="status" data-tone="${state.status}">${state.status}</span>`, `<button type="button" class="btn" data-role="toggle">${active ? 'Stop' : 'Start'}</button>`, links])}
-${latest ? `${UPDATE_NOTICE}\n` : ''}<p class="bar-error" data-role="action-error" role="alert" hidden></p>
+${UPDATE_NOTICE}
+<p class="bar-error" data-role="action-error" role="alert" hidden></p>
 <div class="stage" data-role="stage">
 ${stage}
 </div>
 <script src="${prefix}_page/app-page.js" defer></script>
-${latest ? updateScript(prefix) : ''}</body>
+${updateScript(prefix)}</body>
 </html>
 `;
 }

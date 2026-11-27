@@ -1,11 +1,14 @@
-// Update notice on a latest-URL page: polls the artifact's record while the page is visible and offers a switch when the shown version is no longer the latest.
+// Update notice on a latest or pinned artifact page: polls the artifact's record while the page is visible and offers the latest when the shown version is no longer it.
 (function () {
   var POLL_MS = 10000;
+  var REQUEST_TIMEOUT_MS = 15000;
   var body = document.body;
   var api = body.getAttribute('data-update-api');
   var notice = document.querySelector('[data-role="update"]');
   if (!api || !notice) return;
   var shown = Number(body.getAttribute('data-shown-version'));
+  // Present only on a pinned page: where its latest version lives. A reload of a pinned URL shows the same version (or 404s), so pinned controls navigate.
+  var latestUrl = body.getAttribute('data-latest-url');
   var timer = null;
   var done = false;
   var generation = 0;
@@ -28,6 +31,14 @@
     span.textContent = text;
     notice.appendChild(span);
     if (!buttonText) return;
+    if (latestUrl) {
+      var link = document.createElement('a');
+      link.setAttribute('class', 'btn primary');
+      link.setAttribute('href', latestUrl);
+      link.textContent = buttonText;
+      notice.appendChild(link);
+      return;
+    }
     var button = document.createElement('button');
     button.setAttribute('type', 'button');
     button.setAttribute('class', 'btn primary');
@@ -47,22 +58,28 @@
     var latest = data.versions[data.versions.length - 1].n;
     var present = data.versions.some(function (v) { return v.n === shown; });
     if (!present) render('versionGone', latest, 'v' + shown + ' was deleted.', 'View v' + latest);
-    else if (latest !== shown) render('newer', latest, 'Updated to v' + latest + '.', 'View update');
+    else if (latest !== shown) {
+      if (latestUrl) render('newer', latest, 'Newer version v' + latest + ' available.', 'View latest');
+      else render('newer', latest, 'Updated to v' + latest + '.', 'View update');
+    }
     else render('current', latest, '');
   }
 
   function tick() {
     timer = null;
     if (document.hidden) return;
-    // A request in flight cannot be cancelled: only the newest one's outcome is applied or schedules the next poll.
+    // A superseded request is not cancelled: only the newest one's outcome is applied or schedules the next poll.
+    // A request that never settles is aborted after REQUEST_TIMEOUT_MS, so it cannot end polling.
     var mine = ++generation;
     var current = function () { return mine === generation && !done; };
-    fetch(api, { cache: 'no-store' })
+    var ctrl = new AbortController();
+    var abort = setTimeout(function () { ctrl.abort(); }, REQUEST_TIMEOUT_MS);
+    fetch(api, { cache: 'no-store', signal: ctrl.signal })
       .then(function (res) {
         return res.json().then(function (data) { if (current()) decide(res.status, data); }, function () {});
       })
       .catch(function () {})
-      .then(function () { if (current()) schedule(); });
+      .then(function () { clearTimeout(abort); if (current()) schedule(); });
   }
 
   document.addEventListener('visibilitychange', function () {

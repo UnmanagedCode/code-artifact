@@ -112,7 +112,15 @@ A latest view (`a/<id>/`, any kind) checks for a new version every `POLL_MS` (`a
 
 - **View update** reloads the page, which shows whatever is latest at that moment.
 - On a scrolled markdown or download page, the notice appearing shifts the content down one row, once; scroll anchoring does not hold the position (checked in Chromium by the harness).
-- A pinned view (`a/<id>/v/<n>/`) never checks and has no notice.
+- A pinned view (`a/<id>/v/<n>/`, every kind) runs the same check but never switches by itself, and its control is a link to the latest URL of the same sub-path rather than a reload:
+
+  | What the check finds | Notice | Then |
+  |---|---|---|
+  | A newer latest version | `Newer version v<m> available.` with **View latest** | Keeps checking |
+  | The pinned version was deleted | `v<n> was deleted.` with **View v<m>** (the same link) | Keeps checking |
+  | The artifact was deleted | `This artifact was deleted.`, no link | Stops checking |
+
+  An app's pinned page of a version that no longer runs keeps its "does not run" panel with **Open latest** and has no check.
 - The UI's detail view is unchanged.
 - An app that runs is already restarted on the new version by `update_artifact`, so the app inside the frame serves the new code whatever the notice says; **View update** refreshes the header, version badge, Download link and report target.
 - On a static site, **View update** opens the page the URL names, not the page last reached by clicking inside the frame (the same limit as deep links).

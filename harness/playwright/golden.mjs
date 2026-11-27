@@ -423,6 +423,24 @@ try {
           await viewUpdate.click();
           await page.getByText(`v${second} · latest`).waitFor();
           assert.equal((await status.textContent()).trim(), '', `${step}: the notice is gone after the switch`);
+          // A pinned view of the version just reached hears of the next one, and its link leads to the latest URL; it never switches itself.
+          const pinStep = `${step}-pinned`;
+          await page.goto(`${world.url}/a/${world.ids[key]}/v/${second}/`);
+          await ready();
+          assert.equal((await status.textContent()).trim(), '', `${pinStep}: no notice while the pinned version is latest`);
+          const third = await world.bump(key);
+          await check();
+          const viewLatest = page.getByRole('link', { name: 'View latest' });
+          await viewLatest.waitFor();
+          assert.match(await status.textContent(), new RegExp(`Newer version v${third} available`));
+          assert.equal(await page.getByRole('button', { name: 'View update' }).count(), 0, `${pinStep}: no reload button`);
+          assert.equal(await viewLatest.count(), 1, `${pinStep}: one link`);
+          await shot(pinStep);
+          assert.ok(await fits(), `${pinStep} overflows at ${vname} width`);
+          await viewLatest.click();
+          await page.getByText(`v${third} · latest`).waitFor();
+          assert.equal(new URL(page.url()).pathname, `/a/${world.ids[key]}/`, `${pinStep}: the link opens the latest URL`);
+          assert.equal((await status.textContent()).trim(), '', `${pinStep}: no notice on the latest view`);
         }
       }, { headless: true, viewport });
     }
