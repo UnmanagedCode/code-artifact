@@ -332,6 +332,18 @@ test("latest and pinned pages carry the update hooks; a pinned page's data-lates
   }
 });
 
+// Pins: a pinned page's query string is carried into data-latest-url, so the latest link opens the same sub-path and query (the entity-escaped attribute decodes back to the original).
+test('a pinned static page with a query string carries it into data-latest-url', async (t) => {
+  const app = await startApps(t);
+  const art = await publish(app, { path: await fixtureDir(t, { 'index.html': 'ONE', 'docs/page.html': 'P' }), title: 'Site' });
+  const pinnedPage = `/a/${art.id}/v/1/docs/page.html?x=1&y=2`;
+  const raw = hooks((await app.get(pinnedPage)).text).latestUrl;
+  assert.ok(raw, 'data-latest-url present');
+  const resolved = new URL(raw.replaceAll('&amp;', '&'), `${app.base}${pinnedPage}`);
+  assert.equal(resolved.pathname, `/a/${art.id}/docs/page.html`);
+  assert.equal(resolved.search, '?x=1&y=2');
+});
+
 // Pins: the end-to-end contract the pinned notice relies on: an older pinned page polls the record that reports the newer latest.
 test('a pinned page of an older version polls the record that reports the newer latest', async (t) => {
   const app = await startApp(t);
