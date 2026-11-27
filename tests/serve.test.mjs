@@ -19,7 +19,7 @@ const CSP_RE = /default-src 'none'/;
 // Raw HTML is served with the report helper's tag spliced in (no doctype here, so first); `depth` is the page's directory depth below raw/.
 const injected = (html, depth = 3) => `<script src="${'../'.repeat(depth)}_page/report.js"></script>${html}`;
 
-test('raw/<id>/<n> serves the version it names, immutable, whatever is latest; the latest route is a no-cache wrapper', async (t) => {
+test('raw/<id>/<n> serves the version it names, immutable, whatever is latest; latest and pinned pages are no-cache wrappers', async (t) => {
   const app = await startApp(t);
   const art = await publish(app, { path: await fixtureDir(t, { 'index.html': 'ONE' }), title: 'Site' });
   await app.mcp('update_artifact', { artifact: art.id, path: await fixtureDir(t, { 'index.html': 'TWO' }) });
@@ -30,7 +30,11 @@ test('raw/<id>/<n> serves the version it names, immutable, whatever is latest; t
   assert.equal((await app.get(`/raw/${art.id}/3/`)).status, 404);
   assert.equal((await app.get(`/raw/${art.id}/0/`)).status, 404);
   assert.equal((await app.get(`/a/${art.id}/`)).headers.get('cache-control'), 'no-cache');
-  assert.equal((await app.get(`/a/${art.id}/v/1/`)).headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal((await app.get(`/a/${art.id}/v/1/`)).headers.get('cache-control'), 'no-cache');
+  const md = await publish(app, { path: await fixtureFile(t, 'a.md', '# x'), title: 'Doc' });
+  const dl = await publish(app, { path: await fixtureFile(t, 'a.bin', 'bin'), title: 'Bin', kind: 'download' });
+  assert.equal((await app.get(`/a/${md.id}/v/1/`)).headers.get('cache-control'), 'no-cache');
+  assert.equal((await app.get(`/a/${dl.id}/v/1/`)).headers.get('cache-control'), 'no-cache');
   assert.equal((await app.get(`/a/${art.id}/v/3/`)).status, 404);
 });
 
