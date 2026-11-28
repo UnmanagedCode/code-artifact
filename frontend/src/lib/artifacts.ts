@@ -98,6 +98,66 @@ export function groupByProject(artifacts: ArtifactRec[]): { project: string; art
     }));
 }
 
+// Overview: collapse and filter state.
+
+/** `open`: the groups the user expanded while not searching. `searchClosed`: the groups collapsed during the current search. */
+export interface OverviewState {
+  open: string[];
+  query: string;
+  searchClosed: string[];
+}
+
+export const INITIAL_OVERVIEW: OverviewState = { open: [], query: '', searchClosed: [] };
+
+export type OverviewAction = { type: 'toggle'; project: string } | { type: 'query'; query: string } | { type: 'arrive'; project: string };
+
+const flip = (list: string[], item: string): string[] => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+const searching = (s: OverviewState): boolean => s.query.trim() !== '';
+
+export function overviewReducer(s: OverviewState, a: OverviewAction): OverviewState {
+  switch (a.type) {
+    case 'toggle':
+      return searching(s) ? { ...s, searchClosed: flip(s.searchClosed, a.project) } : { ...s, open: flip(s.open, a.project) };
+    case 'query':
+      return { ...s, query: a.query, searchClosed: a.query.trim() === s.query.trim() ? s.searchClosed : [] };
+    case 'arrive':
+      // The same object when nothing changes, so dispatching from an effect cannot loop.
+      return s.open.includes(a.project) ? s : { ...s, open: [...s.open, a.project] };
+  }
+}
+
+/** While searching, every shown group is open unless collapsed during this search; otherwise only the ones the user expanded. */
+export const isGroupOpen = (s: OverviewState, project: string): boolean =>
+  searching(s) ? !s.searchClosed.includes(project) : s.open.includes(project);
+
+/** The artifacts matching every whitespace-separated term, case-insensitively, each as a plain substring of the title, kind, project, id or shown session text. */
+export function filterArtifacts(artifacts: ArtifactRec[], query: string): ArtifactRec[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return artifacts;
+  return artifacts.filter((a) => {
+    const fields = [a.title, a.kind, a.project, a.id, sessionText(latestOf(a))].map((f) => f.toLowerCase());
+    return terms.every((t) => fields.some((f) => f.includes(t)));
+  });
+}
+
+/** What is kept across a reload: the open groups and the query, not the in-search collapses. */
+export const serializeOverviewState = (s: OverviewState): string => JSON.stringify({ open: s.open, query: s.query });
+
+/** The stored state: the initial one when nothing is stored, null when what is stored is malformed. */
+export function parseOverviewState(raw: string | null): OverviewState | null {
+  if (raw === null) return INITIAL_OVERVIEW;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const { open, query } = v as { open?: unknown; query?: unknown };
+  if (!Array.isArray(open) || !open.every((p) => typeof p === 'string') || typeof query !== 'string') return null;
+  return { open, query, searchClosed: [] };
+}
+
 /** Where an Open link goes: cc's deep link when embedded (the bridge turns it into in-app navigation), a relative URL standalone. */
 export function openHref(embedded: boolean, a: Pick<ArtifactRec, 'id' | 'link'>, version?: Pick<VersionRec, 'n' | 'versionLink'>): string {
   if (embedded) return version ? version.versionLink : a.link;

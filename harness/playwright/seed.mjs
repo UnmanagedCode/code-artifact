@@ -11,6 +11,8 @@ const { bootServer } = await import(BROWSER);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { Store } = await import(path.join(ROOT, 'src', 'store.js'));
 
+const WIDE_PROJECT = `wide-${'x'.repeat(80)}`;
+
 const UNBROKEN_LABEL = `https://example.com/${'a'.repeat(70)}`;
 
 // What cc's display label holds for a session that was untitled at publish: its raw markdown first prompt.
@@ -65,7 +67,7 @@ function png(w, h) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.from(rows))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-/** Returns `{url, ids, close}`: a running backend and the ids of the seeded artifacts. */
+/** Returns `{url, ids, wideProject, bump, close}`: a running backend, the ids of the seeded artifacts and the long project's name. */
 export async function seed() {
   const files = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-seed-'));
   fs.writeFileSync(path.join(files, 'notes.md'), MARKDOWN);
@@ -149,9 +151,19 @@ export async function seed() {
     version: { file: 'label.csv', bytes: 8, files: 1, sessionId: 'a1b2c3d4-0000', sessionLabel: UNBROKEN_LABEL, source: { name: 'label.csv', type: 'file' } },
   }, unbrokenStaging);
 
+  // A long, unbroken project name and title: the list's group header and row must truncate, not widen the page.
+  const wideStaging = await store.newStaging();
+  fs.mkdirSync(path.join(wideStaging, 'content'));
+  fs.writeFileSync(path.join(wideStaging, 'content', 'wide.csv'), 'a,b\n1,2\n');
+  const wide = await store.create({
+    title: 'Unbrokentitle'.repeat(8), kind: 'download', project: WIDE_PROJECT,
+    version: { file: 'wide.csv', bytes: 8, files: 1, sessionId: 'a1b2c3d4-0000', sessionLabel: null, source: { name: 'wide.csv', type: 'file' } },
+  }, wideStaging);
+
   return {
     url: srv.url,
-    ids: { unbroken: unbroken.id, labelled: labelled.id, markdown: md.id, static: site.id, download: dl.id, image: image.id, svg: svg.id, app: app.id, failing: failing.id, liveNotes: liveNotes.id, liveSite: liveSite.id },
+    wideProject: WIDE_PROJECT,
+    ids: { wide: wide.id, unbroken: unbroken.id, labelled: labelled.id, markdown: md.id, static: site.id, download: dl.id, image: image.id, svg: svg.id, app: app.id, failing: failing.id, liveNotes: liveNotes.id, liveSite: liveSite.id },
     bump,
     close: async () => { await srv.close(); fs.rmSync(files, { recursive: true, force: true }); },
   };

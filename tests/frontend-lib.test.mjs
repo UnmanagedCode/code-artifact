@@ -1,7 +1,11 @@
-// Pins the pure UI logic: grouping/ordering, route parsing and writing, the project filter, cc menu arrival, which Open link is used, and the displayed texts.
+// Pins the pure UI logic: grouping/ordering, route parsing and writing, the project filter, cc menu arrival, which Open link is used, the displayed texts,
+// and the overview's collapse state (its reducer and what is persisted) and filter search.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SESSION_LABEL, appActions, filterByProject, formatBytes, groupByProject, isTransient, menuArrival, openHref, parseRoute, plainLabel, relativeTime, routeSearch, sessionText, statusLabel } from '../frontend/src/lib/artifacts.ts';
+import {
+  INITIAL_OVERVIEW, MAX_SESSION_LABEL, appActions, filterArtifacts, filterByProject, formatBytes, groupByProject, isGroupOpen, isTransient, menuArrival, openHref,
+  overviewReducer, parseOverviewState, parseRoute, plainLabel, relativeTime, routeSearch, serializeOverviewState, sessionText, statusLabel,
+} from '../frontend/src/lib/artifacts.ts';
 
 const art = (id, project, publishedAt) => ({
   id, project, title: id, kind: 'markdown', createdAt: publishedAt, link: `http://cc.internal/#plugin/code-artifact/a/${id}/`,
@@ -219,4 +223,120 @@ test('isTransient is true only for the states that change by themselves', () => 
 
 test('statusLabel names every state', () => {
   for (const s of ['stopped', 'installing', 'starting', 'running', 'failed']) assert.ok(statusLabel(s).length > 0, s);
+});
+
+const reduce = (s, ...actions) => actions.reduce(overviewReducer, s);
+const toggle = (project) => ({ type: 'toggle', project });
+const query = (q) => ({ type: 'query', query: q });
+const arrive = (project) => ({ type: 'arrive', project });
+
+test('overview: the initial state has every group collapsed and no query', () => {
+  for (const p of ['demo', 'tools', '']) assert.equal(isGroupOpen(INITIAL_OVERVIEW, p), false, p);
+  assert.equal(INITIAL_OVERVIEW.query, '');
+  assert.deepEqual(parseOverviewState(null), INITIAL_OVERVIEW);
+});
+
+test('overview: toggle opens a group, a second toggle closes it, other groups untouched', () => {
+  const once = reduce(INITIAL_OVERVIEW, toggle('demo'), toggle('tools'));
+  assert.equal(isGroupOpen(once, 'demo'), true);
+  assert.equal(isGroupOpen(once, 'tools'), true);
+  const twice = reduce(once, toggle('demo'));
+  assert.equal(isGroupOpen(twice, 'demo'), false);
+  assert.equal(isGroupOpen(twice, 'tools'), true);
+});
+
+test('overview: a query opens every group; toggling during a search collapses only that group and leaves the open set unchanged', () => {
+  const before = reduce(INITIAL_OVERVIEW, toggle('tools'));
+  const searching = reduce(before, query('rel'));
+  for (const p of ['demo', 'tools', 'other']) assert.equal(isGroupOpen(searching, p), true, p);
+  const collapsed = reduce(searching, toggle('demo'));
+  assert.equal(isGroupOpen(collapsed, 'demo'), false);
+  assert.equal(isGroupOpen(collapsed, 'tools'), true);
+  assert.deepEqual(collapsed.open, before.open);
+  assert.equal(isGroupOpen(reduce(collapsed, toggle('demo')), 'demo'), true, 'a second toggle re-opens it');
+});
+
+test('overview: a changed query re-opens groups collapsed during the last one; a whitespace-only change does not', () => {
+  const collapsed = reduce(INITIAL_OVERVIEW, query('rel'), toggle('demo'));
+  assert.equal(isGroupOpen(reduce(collapsed, query('rel ')), 'demo'), false);
+  assert.equal(reduce(collapsed, query('rel ')).query, 'rel ', 'the input value is kept raw');
+  assert.equal(isGroupOpen(reduce(collapsed, query('rele')), 'demo'), true);
+});
+
+test('overview: clearing the query restores the groups open before the search', () => {
+  const before = reduce(INITIAL_OVERVIEW, toggle('tools'));
+  const after = reduce(before, query('x'), toggle('tools'), toggle('demo'), query(''));
+  assert.equal(isGroupOpen(after, 'tools'), true);
+  assert.equal(isGroupOpen(after, 'demo'), false);
+  assert.equal(isGroupOpen(reduce(before, query('x'), query('   ')), 'demo'), false, 'a whitespace-only query is not a search');
+});
+
+test('overview: arrive opens the named group and returns the same state when it is already open', () => {
+  const arrived = reduce(INITIAL_OVERVIEW, arrive('demo'));
+  assert.equal(isGroupOpen(arrived, 'demo'), true);
+  assert.equal(isGroupOpen(arrived, 'tools'), false);
+  assert.equal(overviewReducer(arrived, arrive('demo')), arrived);
+});
+
+test('overview: serialize then parse keeps open groups and the query and drops in-search collapses', () => {
+  const s = reduce(INITIAL_OVERVIEW, toggle('demo'), query('rel'), toggle('tools'));
+  assert.deepEqual(s.searchClosed, ['tools']);
+  assert.deepEqual(parseOverviewState(serializeOverviewState(s)), { open: ['demo'], query: 'rel', searchClosed: [] });
+});
+
+test('overview: parseOverviewState rejects malformed input', () => {
+  for (const raw of ['{', '[]', 'null', '"x"', '{"open":"x","query":""}', '{"open":[1],"query":""}', '{"open":[]}', '{"open":[],"query":3}']) {
+    assert.equal(parseOverviewState(raw), null, raw);
+  }
+});
+
+const labelled = (id, project, label, extra = {}) => {
+  const a = { ...art(id, project, '2026-01-01T00:00:00Z'), ...extra };
+  a.versions = [{ ...a.versions[0], sessionLabel: label }];
+  return a;
+};
+
+test('filterArtifacts: an empty or whitespace-only query returns the list unchanged', () => {
+  const list = [art('a', 'p', '2026-01-01T00:00:00Z')];
+  for (const q of ['', '   ', '\t\n']) assert.equal(filterArtifacts(list, q), list, JSON.stringify(q));
+});
+
+test('filterArtifacts matches title, kind, project, id and the shown session text, ignoring case', () => {
+  const byTitle = { ...art('t-1', 'p', '2026-01-01T00:00:00Z'), title: 'Release Notes' };
+  const byKind = { ...art('k-1', 'p', '2026-01-01T00:00:00Z'), kind: 'download' };
+  const byProject = art('p-1', 'Tooling', '2026-01-01T00:00:00Z');
+  const byId = art('chart-ab12', 'p', '2026-01-01T00:00:00Z');
+  const bySession = labelled('s-1', 'p', 'Refactor the parser');
+  const list = [byTitle, byKind, byProject, byId, bySession];
+  assert.deepEqual(filterArtifacts(list, 'rELEASE').map((a) => a.id), ['t-1']);
+  assert.deepEqual(filterArtifacts(list, 'DownLoad').map((a) => a.id), ['k-1']);
+  assert.deepEqual(filterArtifacts(list, 'tOOLING').map((a) => a.id), ['p-1']);
+  assert.deepEqual(filterArtifacts(list, 'CHART-AB').map((a) => a.id), ['chart-ab12']);
+  assert.deepEqual(filterArtifacts(list, 'PARSER').map((a) => a.id), ['s-1']);
+});
+
+test('filterArtifacts requires every term, each in any field', () => {
+  const list = [{ ...art('a', 'release', '2026-01-01T00:00:00Z'), title: 'Demo page' }, { ...art('b', 'other', '2026-01-01T00:00:00Z'), title: 'Demo two' }];
+  assert.deepEqual(filterArtifacts(list, 'demo release').map((a) => a.id), ['a']);
+  assert.deepEqual(filterArtifacts(list, '  release   demo ').map((a) => a.id), ['a']);
+  assert.deepEqual(filterArtifacts(list, 'demo nope'), []);
+});
+
+test('filterArtifacts matches the session as displayed, not its raw markdown', () => {
+  const list = [labelled('a', 'p', '**Fix** the bug')];
+  assert.equal(filterArtifacts(list, 'fix the').length, 1);
+  assert.equal(filterArtifacts(list, '**').length, 0);
+});
+
+test('filterArtifacts treats regex and HTML characters literally', () => {
+  const list = [{ ...art('a', 'p', '2026-01-01T00:00:00Z'), title: 'axb' }, { ...art('b', 'p', '2026-01-01T00:00:00Z'), title: 'see <b>here</b>' }];
+  assert.deepEqual(filterArtifacts(list, 'a.b'), []);
+  assert.deepEqual(filterArtifacts(list, '('), []);
+  assert.deepEqual(filterArtifacts(list, '<b>').map((a) => a.id), ['b']);
+});
+
+test('filterArtifacts with no match is empty, and so are its groups', () => {
+  const matched = filterArtifacts([art('a', 'p', '2026-01-01T00:00:00Z')], 'zzzz');
+  assert.deepEqual(matched, []);
+  assert.deepEqual(groupByProject(matched), []);
 });

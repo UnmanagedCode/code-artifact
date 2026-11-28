@@ -1,8 +1,18 @@
+import { useEffect, useId, useReducer, useRef } from 'react';
+import { ChevronRightIcon, InfoIcon, SearchIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { AppStatusBadge } from '@/components/AppPanel';
-import { groupByProject, latestOf, openHref, relativeTime, routeSearch, sessionText, type ArtifactRec } from '@/lib/artifacts';
+import { cn } from '@/lib/utils';
+import {
+  filterArtifacts, groupByProject, isGroupOpen, latestOf, openHref, overviewReducer, relativeTime, routeSearch, sessionText, type ArtifactRec,
+} from '@/lib/artifacts';
+import { readOverviewState, writeOverviewState } from '@/lib/overviewStorage';
+
+const FOCUS_INSET = 'outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset';
 
 export function ArtifactList({ artifacts, project, embedded, onOpenDetail }: {
   artifacts: ArtifactRec[];
@@ -10,6 +20,13 @@ export function ArtifactList({ artifacts, project, embedded, onOpenDetail }: {
   embedded: boolean;
   onOpenDetail: (id: string) => void;
 }) {
+  const [state, dispatch] = useReducer(overviewReducer, undefined, readOverviewState);
+  useEffect(() => writeOverviewState(state), [state]);
+  useEffect(() => { if (project !== null) dispatch({ type: 'arrive', project }); }, [project]);
+  const inputId = useId();
+  const listIdPrefix = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+
   if (artifacts.length === 0) {
     return (
       <Card className="p-6 text-sm text-muted-foreground">
@@ -20,39 +37,99 @@ export function ArtifactList({ artifacts, project, embedded, onOpenDetail }: {
       </Card>
     );
   }
+
+  const query = state.query.trim();
+  const shown = filterArtifacts(artifacts, state.query);
+  const setQuery = (q: string) => dispatch({ type: 'query', query: q });
+
   return (
-    <div className="grid gap-6">
-      {groupByProject(artifacts).map(({ project: group, artifacts: rows }) => (
-        <section key={group} aria-label={group} className="grid min-w-0 gap-2">
-          <h2 className="text-sm font-medium text-muted-foreground">{group}</h2>
-          {rows.map((a) => {
-            const v = latestOf(a);
+    <div className="grid gap-3">
+      <div className="relative">
+        <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Label htmlFor={inputId} className="sr-only">Filter artifacts</Label>
+        <Input
+          ref={inputRef}
+          id={inputId}
+          type="search"
+          value={state.query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape' && state.query !== '') { e.preventDefault(); setQuery(''); } }}
+          placeholder="Filter artifacts…"
+          autoComplete="off"
+          spellCheck={false}
+          className="pl-8"
+        />
+      </div>
+      <p role="status" className="text-xs text-muted-foreground empty:sr-only">
+        {query ? `${shown.length} of ${artifacts.length} artifacts` : null}
+      </p>
+      {query && shown.length === 0 ? (
+        <Card className="flex-row flex-wrap items-center gap-3 p-4 text-sm">
+          <p className="min-w-0 break-words">No artifacts match “{query}”.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setQuery(''); inputRef.current?.focus(); }}>Clear filter</Button>
+        </Card>
+      ) : (
+        <div className="grid gap-2">
+          {groupByProject(shown).map(({ project: group, artifacts: rows }, i) => {
+            const open = isGroupOpen(state, group);
+            const listId = `${listIdPrefix}-${i}`;
             return (
-              <Card key={a.id} className="flex min-w-0 flex-row flex-wrap items-center justify-between gap-3 p-3">
-                <div className="min-w-0 flex-1">
-                  <a
-                    href={routeSearch({ view: 'detail', id: a.id, project })}
-                    onClick={(e) => { e.preventDefault(); onOpenDetail(a.id); }}
-                    className="block truncate font-medium hover:underline"
+              <section key={group} aria-label={group} className="min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs">
+                <h2>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    onClick={() => dispatch({ type: 'toggle', project: group })}
+                    className={cn('flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm', FOCUS_INSET)}
                   >
-                    {a.title}
-                  </a>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <Badge variant="secondary">{a.kind}</Badge>
-                    {a.app && <AppStatusBadge status={a.app.status} />}
-                    <span>v{v.n}</span>
-                    <span>{relativeTime(v.publishedAt)}</span>
-                    <span className="truncate">{sessionText(v)}</span>
-                  </div>
-                </div>
-                <Button asChild variant="outline" size="sm">
-                  <a href={openHref(embedded, a)}>Open</a>
-                </Button>
-              </Card>
+                    <ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+                    <span className="min-w-0 truncate font-semibold" title={group}>{group}</span>
+                    <Badge variant="secondary">
+                      {rows.length}
+                      <span className="sr-only"> {rows.length === 1 ? 'artifact' : 'artifacts'}</span>
+                    </Badge>
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(latestOf(rows[0]).publishedAt)}</span>
+                  </button>
+                </h2>
+                <ul id={listId} hidden={!open} className="divide-y border-t">
+                  {rows.map((a) => {
+                    const v = latestOf(a);
+                    const session = sessionText(v);
+                    return (
+                      <li key={a.id} className="flex min-w-0 items-center gap-1 pr-1">
+                        <a
+                          href={openHref(embedded, a)}
+                          className={cn('flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5', FOCUS_INSET)}
+                        >
+                          <span className="min-w-0 basis-full truncate text-sm font-medium sm:flex-1 sm:basis-0">{a.title}</span>
+                          <span className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
+                            <Badge variant="secondary">{a.kind}</Badge>
+                            {a.app && <AppStatusBadge status={a.app.status} />}
+                            <span className="shrink-0">v{v.n}</span>
+                            <span className="shrink-0 whitespace-nowrap">{relativeTime(v.publishedAt)}</span>
+                            <span className="min-w-0 truncate sm:max-w-56" title={session}>{session}</span>
+                          </span>
+                        </a>
+                        <Button asChild variant="ghost" size="icon-sm">
+                          <a
+                            href={routeSearch({ view: 'detail', id: a.id, project })}
+                            onClick={(e) => { e.preventDefault(); onOpenDetail(a.id); }}
+                            aria-label={`Details: ${a.title}`}
+                            title="Versions and details"
+                          >
+                            <InfoIcon aria-hidden />
+                          </a>
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             );
           })}
-        </section>
-      ))}
+        </div>
+      )}
     </div>
   );
 }
