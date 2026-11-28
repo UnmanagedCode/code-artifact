@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
 import { seed } from './seed.mjs';
+import { MAX_QUERY } from '../../frontend/src/lib/artifacts.ts';
 
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
@@ -115,6 +116,7 @@ try {
         // Filter: matching groups only, all open; a collapse lasts until the query changes; no match; clear; Escape; a hostile query stays text.
         const filter = page.getByRole('searchbox', { name: 'Filter artifacts' });
         const status = page.locator('main p[role="status"]');
+        assert.equal(await filter.evaluate((el) => el.maxLength), MAX_QUERY, 'the field caps the query at MAX_QUERY');
         await filter.fill('releas');
         await status.filter({ hasText: `1 of ${all.length} artifacts` }).waitFor();
         assert.deepEqual(await sections(), ['demo']);
