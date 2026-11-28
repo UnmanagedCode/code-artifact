@@ -1,4 +1,4 @@
-// Golden-path visual check: boots the backend on a seeded sandbox store, drives the list, detail, prune dialog, cc ⋮ menu arrival and
+// Golden-path visual check: boots the backend on a seeded sandbox store, drives the list (collapsed groups, the filter, narrow phones), detail, prune dialog, cc ⋮ menu arrival and
 // the markdown, download (CSV, PNG and hostile SVG) and static pages, and saves a screenshot per step in light and dark and at phone width.
 // Run: node harness/playwright/golden.mjs   (needs `npm install` first, for frontend/dist; export CC_PROJECTS_ROOT outside cc)
 import assert from 'node:assert/strict';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
 import { seed } from './seed.mjs';
+import { MAX_QUERY } from '../../frontend/src/lib/artifacts.ts';
 
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
@@ -54,18 +55,122 @@ try {
           shots.push(file);
         };
 
-        // List, grouped by project.
+        // List, grouped by project, every group collapsed.
+        const sections = () => page.locator('main section[aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+        const header = (p) => page.locator(`main section[aria-label="${p}"] > h2 > button`);
+        const expanded = async (p) => (await header(p).getAttribute('aria-expanded')) === 'true';
+        const expand = async (p) => { if (!(await expanded(p))) await header(p).click(); };
+        const details = (title) => page.getByRole('link', { name: `Details: ${title}`, exact: true });
+        const row = (title) => page.locator('main li > a').filter({ hasText: title });
+        const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+        const all = (await (await fetch(`${world.url}/api/artifacts`)).json()).artifacts;
+        const WIDE = world.wideProject;
+
         await page.goto(world.url);
         await page.getByRole('heading', { name: 'Code Artifact', level: 1 }).waitFor();
-        await page.getByRole('link', { name: 'Release notes' }).waitFor();
-        assert.deepEqual(await page.locator('section[aria-label] > h2').allTextContents(), ['demo', 'tools']);
-        assert.equal(await page.getByRole('link', { name: 'Open' }).count(), 11);
+        await header('demo').waitFor();
+        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
+        assert.equal(await page.locator('main section[aria-label] > h2 > button[aria-expanded="false"]').count(), 3, 'every group starts collapsed');
+        assert.equal(await page.locator('main li:visible').count(), 0, 'no row shows while collapsed');
+        await shot('list');
+        assert.ok(await fits(), `collapsed list overflows at ${vname} width`);
+
+        // Expand by click and by keyboard: Enter and Space toggle the focused header.
+        await header('demo').click();
+        assert.ok(await expanded('demo'));
+        await header('tools').focus();
+        await page.keyboard.press('Enter');
+        assert.ok(await expanded('tools'), 'Enter expands');
+        await page.keyboard.press(' ');
+        assert.ok(!(await expanded('tools')), 'Space collapses');
+        await page.keyboard.press('Enter');
+        assert.ok(await expanded('tools'), 'Enter re-expands');
+        assert.ok(!(await expanded(WIDE)), 'other groups untouched');
+        await details('Release notes').waitFor();
+        assert.equal(await page.getByRole('link', { name: /^Details: / }).count(), all.filter((a) => a.project !== WIDE).length, 'one row per artifact in the open groups');
         assert.equal(await page.getByText('Stopped', { exact: true }).count(), 2, 'both app rows show a status badge');
         const plain = 'Operational task: fix the foo parser, see the spec and ship…';
         await page.getByText(plain, { exact: true }).first().waitFor();
-        await shot('list');
-        const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+        await shot('list-expanded');
         assert.ok(await fits(), `list overflows at ${vname} width`);
+
+        // A row opens its artifact; the open groups survive Back and a reload (sessionStorage).
+        assert.equal(await row('Release notes').getAttribute('href'), `a/${world.ids.markdown}/`);
+        await row('Release notes').click();
+        await page.waitForURL(`${world.url}/a/${world.ids.markdown}/`);
+        await page.goBack();
+        await header('demo').waitFor();
+        assert.ok(await expanded('demo') && await expanded('tools'), 'groups stay open after Back from an artifact');
+        await page.reload();
+        await header('demo').waitFor();
+        assert.ok(await expanded('demo') && await expanded('tools'), 'groups stay open after a reload');
+
+        // The ⓘ link opens the detail view; Back returns to the list as it was.
+        await details('Release notes').click();
+        await page.getByRole('heading', { name: 'Release notes', level: 1 }).waitFor();
+        assert.match(new URL(page.url()).search, /artifact=release-notes-/);
+        await page.goBack();
+        await header('demo').waitFor();
+        assert.ok(await expanded('demo') && await expanded('tools') && !(await expanded(WIDE)), 'Back from the detail keeps the groups');
+
+        // Filter: matching groups only, all open; a collapse lasts until the query changes; no match; clear; Escape; a hostile query stays text.
+        const filter = page.getByRole('searchbox', { name: 'Filter artifacts' });
+        const status = page.locator('main p[role="status"]');
+        assert.equal(await filter.evaluate((el) => el.maxLength), MAX_QUERY, 'the field caps the query at MAX_QUERY');
+        await filter.fill('releas');
+        await status.filter({ hasText: `1 of ${all.length} artifacts` }).waitFor();
+        assert.deepEqual(await sections(), ['demo']);
+        assert.ok(await expanded('demo'));
+        assert.equal((await header('demo').locator('[data-slot="badge"]').textContent()).trim(), '1 artifact', 'the header counts the matching rows');
+        await details('Release notes').waitFor();
+        await shot('list-filter');
+        await header('demo').click();
+        assert.ok(!(await expanded('demo')), 'a group collapses during a search');
+        await filter.fill('release');
+        assert.ok(await expanded('demo'), 'a changed query re-opens it');
+        await filter.fill('zzzz');
+        await page.getByText('No artifacts match “zzzz”.').waitFor();
+        await status.filter({ hasText: `0 of ${all.length} artifacts` }).waitFor();
+        await shot('list-filter-empty');
+        assert.ok(await fits(), `no-match list overflows at ${vname} width`);
+        await page.getByRole('button', { name: 'Clear filter' }).click();
+        assert.equal(await filter.inputValue(), '');
+        assert.ok(await filter.evaluate((el) => el === document.activeElement), 'Clear filter focuses the field');
+        assert.equal((await status.textContent()).trim(), '');
+        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
+        assert.ok(await expanded('demo') && await expanded('tools') && !(await expanded(WIDE)), 'clearing restores the groups open before the search');
+        await filter.fill('demo');
+        await filter.press('Escape');
+        assert.equal(await filter.inputValue(), '', 'Escape clears the query');
+        await filter.fill('<b>x</b>');
+        await page.getByText('No artifacts match “<b>x</b>”.').waitFor();
+        assert.equal(await page.locator('main b').count(), 0);
+        await filter.press('Escape');
+        assert.equal(await filter.inputValue(), '');
+
+        // Narrow phones: the long, unbroken project and title truncate; the header's count and time stay inside the viewport.
+        if (vname === 'phone') {
+          await expand(WIDE);
+          for (const width of [320, 375]) {
+            await page.setViewportSize({ width, height: 700 });
+            assert.ok(await fits(), `list overflows at ${width} px`);
+            for (const part of [header(WIDE).locator('[data-slot="badge"]'), header(WIDE).locator('> span').last()]) {
+              const box = await part.boundingBox();
+              assert.ok(box.x >= 0 && box.x + box.width <= width + 0.5, `${WIDE} header part inside the viewport at ${width} px`);
+            }
+            await header(WIDE).scrollIntoViewIfNeeded();
+            await shot(`list-${width}`);
+            // A long unbroken query must not widen the column through its no-match message.
+            const long = 'q'.repeat(40);
+            await filter.fill(long);
+            await page.getByText(`No artifacts match “${long}”.`).waitFor();
+            assert.ok(await fits(), `a long no-match query overflows at ${width} px`);
+            await shot(`list-filter-long-${width}`);
+            await filter.press('Escape');
+          }
+          await page.setViewportSize(viewport);
+          await header(WIDE).click();
+        }
 
         // A markdown session label shows as plain text on the detail view too.
         await page.goto(`${world.url}/?artifact=${world.ids.labelled}`);
@@ -94,10 +199,10 @@ try {
         await stopApps();
 
         await page.goto(world.url);
-        await page.getByRole('link', { name: 'Release notes' }).waitFor();
+        await expand('demo');
 
         // Detail of the two-version markdown artifact.
-        await page.getByRole('link', { name: 'Release notes' }).click();
+        await details('Release notes').click();
         await page.getByRole('heading', { name: 'Release notes', level: 1 }).waitFor();
         assert.equal(await page.locator('section[aria-label="Versions"] > *').count(), 2);
         assert.ok(await page.getByText('latest', { exact: true }).isVisible());
@@ -127,12 +232,14 @@ try {
         await page.getByRole('dialog').waitFor({ state: 'hidden' });
 
         // cc ⋮ "Show artifacts": the project's list on load, with the cc query replaced in place.
-        const sections = () => page.locator('section[aria-label] > h2').allTextContents();
         const search = () => page.evaluate(() => location.search);
         // What cc's navigate does on an already-open page: replaceState plus a synthetic popstate, never a load.
         const navigate = (q) => page.evaluate((q) => { history.replaceState(null, '', q); dispatchEvent(new PopStateEvent('popstate')); }, q);
+        // A fresh tab's storage: the arrival alone must open the named group.
+        await page.evaluate(() => sessionStorage.clear());
         await page.goto(`${world.url}/?ccProject=demo`);
-        await page.getByRole('link', { name: 'Release notes' }).waitFor();
+        await details('Release notes').waitFor();
+        assert.ok(await expanded('demo'), 'a ?ccProject= arrival opens its group');
         assert.equal(await search(), '?project=demo');
         assert.deepEqual(await sections(), ['demo']);
         assert.ok(await page.getByRole('button', { name: 'Show all' }).isVisible());
@@ -143,7 +250,7 @@ try {
         await page.evaluate(() => { window.__marker = 1; });
         const historyLength = await page.evaluate(() => history.length);
         await Promise.all([page.waitForRequest((r) => /\/api\/artifacts$/.test(r.url())), navigate('?ccProject=tools')]);
-        await page.getByRole('link', { name: 'Demo site' }).waitFor();
+        await details('Demo site').waitFor();
         assert.equal(await page.evaluate(() => window.__marker), 1, 'navigate must not reload the page');
         assert.deepEqual(await sections(), ['tools']);
         assert.equal(await search(), '?project=tools');
@@ -158,8 +265,10 @@ try {
         assert.equal(await page.locator('main b').count(), 0);
 
         // No project named: an alert, and the view stays as it was.
+        await page.evaluate(() => sessionStorage.clear());
         await page.goto(`${world.url}/?project=demo`);
-        await page.getByRole('link', { name: 'Release notes' }).waitFor();
+        await details('Release notes').waitFor();
+        assert.ok(await expanded('demo'), 'a ?project= view opens its group');
         await navigate('?ccWorktree=wt');
         await page.getByRole('alert').filter({ hasText: /named no project/ }).waitFor();
         assert.deepEqual(await sections(), ['demo']);
@@ -168,9 +277,9 @@ try {
         assert.ok(await fits(), `menu notice overflows at ${vname} width`);
 
         // The filter carries through the detail and its Back; Show all drops it. A row's href matches where its click goes.
-        const rowHref = async () => new URL(await page.getByRole('link', { name: 'Release notes' }).getAttribute('href'), world.url).searchParams;
+        const rowHref = async () => new URL(await details('Release notes').getAttribute('href'), world.url).searchParams;
         assert.equal((await rowHref()).get('project'), 'demo', 'a filtered row link keeps the filter');
-        await page.getByRole('link', { name: 'Release notes' }).click();
+        await details('Release notes').click();
         await page.getByRole('heading', { name: 'Release notes', level: 1 }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get('project'), 'demo');
         await page.getByRole('button', { name: 'Artifacts' }).click();
@@ -178,14 +287,16 @@ try {
         assert.equal(await search(), '?project=demo');
         assert.deepEqual(await sections(), ['demo']);
         await page.getByRole('button', { name: 'Show all' }).click();
-        await page.getByRole('link', { name: 'Demo site' }).waitFor();
-        assert.deepEqual(await sections(), ['demo', 'tools']);
+        await header('tools').waitFor();
+        await expand('tools');
+        await details('Demo site').waitFor();
+        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
         assert.equal(await search(), '', 'an empty query: location.search reads "" for a bare "?"');
         assert.ok(!(await rowHref()).has('project'), 'an unfiltered row link carries no project');
 
         // A plain Back after the notice clears it.
         await page.goto(`${world.url}/?project=demo`);
-        await page.getByRole('link', { name: 'Release notes' }).click();
+        await details('Release notes').click();
         await page.getByRole('heading', { name: 'Release notes', level: 1 }).waitFor();
         await navigate('?ccWorktree=wt');
         await page.getByRole('alert').filter({ hasText: /named no project/ }).waitFor();

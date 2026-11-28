@@ -37,7 +37,7 @@ Node ESM backend (Express 4) plus a React/Vite/Tailwind v4 UI, one package. Cont
 | `assets/update-check.js` | The update notice on latest pages: polls `api/artifacts/:id` every `POLL_MS` while visible, renders the notice, reloads on click |
 | `assets/report.js` | `ccArtifact.report()` inside an artifact page: serializes, posts to the wrapper, resolves with its answer or `TIMEOUT` |
 | `assets/relay.js` | The wrapper's side of reports: frame/origin check, limits (`MAX_REPORT_BYTES`, `RATE_LIMIT`, `RATE_WINDOW_MS`, `DEADLINE_MS`), prompt framing, `ccBridge.sendPrompt` |
-| `frontend/` | The UI, per the plugin UI reference setup; `frontend/src/lib/artifacts.ts` holds the pure logic, including the route helpers `parseRoute`, `routeSearch` and `menuArrival` |
+| `frontend/` | The UI, per the plugin UI reference setup; `frontend/src/lib/artifacts.ts` holds the pure logic, including the route helpers `parseRoute`, `routeSearch` and `menuArrival`; the overview's collapse and filter state is the pure `overviewReducer` / `isGroupOpen` / `filterArtifacts` / `parseOverviewState` in the same file, and `frontend/src/lib/overviewStorage.ts` is the only reader and writer of `sessionStorage` (`OVERVIEW_STORAGE_KEY`, namespaced because the UI document shares cc's origin and so its storage) |
 
 ## Store location and migration
 
