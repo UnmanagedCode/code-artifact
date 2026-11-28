@@ -107,6 +107,9 @@ export interface OverviewState {
   searchClosed: string[];
 }
 
+/** The longest filter query, in UTF-16 code units (the input's `maxLength`). */
+export const MAX_QUERY = 200;
+
 export const INITIAL_OVERVIEW: OverviewState = { open: [], query: '', searchClosed: [] };
 
 export type OverviewAction = { type: 'toggle'; project: string } | { type: 'query'; query: string } | { type: 'arrive'; project: string };
@@ -143,7 +146,10 @@ export function filterArtifacts(artifacts: ArtifactRec[], query: string): Artifa
 /** What is kept across a reload: the open groups and the query, not the in-search collapses. */
 export const serializeOverviewState = (s: OverviewState): string => JSON.stringify({ open: s.open, query: s.query });
 
-/** The stored state: the initial one when nothing is stored, null when what is stored is malformed. */
+/**
+ * The stored state: the initial one when nothing is stored, null when what is stored is malformed. Storage is shared with
+ * cc's origin, so a stored query over `MAX_QUERY` is cut to that length rather than trusted: the rest of the state stays usable.
+ */
 export function parseOverviewState(raw: string | null): OverviewState | null {
   if (raw === null) return INITIAL_OVERVIEW;
   let v: unknown;
@@ -155,7 +161,7 @@ export function parseOverviewState(raw: string | null): OverviewState | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const { open, query } = v as { open?: unknown; query?: unknown };
   if (!Array.isArray(open) || !open.every((p) => typeof p === 'string') || typeof query !== 'string') return null;
-  return { open, query, searchClosed: [] };
+  return { open, query: query.slice(0, MAX_QUERY), searchClosed: [] };
 }
 
 /** Where an Open link goes: cc's deep link when embedded (the bridge turns it into in-app navigation), a relative URL standalone. */

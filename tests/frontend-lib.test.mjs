@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  INITIAL_OVERVIEW, MAX_SESSION_LABEL, appActions, filterArtifacts, filterByProject, formatBytes, groupByProject, isGroupOpen, isTransient, menuArrival, openHref,
+  INITIAL_OVERVIEW, MAX_QUERY, MAX_SESSION_LABEL, appActions, filterArtifacts, filterByProject, formatBytes, groupByProject, isGroupOpen, isTransient, menuArrival, openHref,
   overviewReducer, parseOverviewState, parseRoute, plainLabel, relativeTime, routeSearch, serializeOverviewState, sessionText, statusLabel,
 } from '../frontend/src/lib/artifacts.ts';
 
@@ -281,6 +281,7 @@ test('overview: arrive opens the named group and returns the same state when it 
 test('overview: serialize then parse keeps open groups and the query and drops in-search collapses', () => {
   const s = reduce(INITIAL_OVERVIEW, toggle('demo'), query('rel'), toggle('tools'));
   assert.deepEqual(s.searchClosed, ['tools']);
+  assert.deepEqual(JSON.parse(serializeOverviewState(s)), { open: ['demo'], query: 'rel' }, 'only the open groups and the query are written');
   assert.deepEqual(parseOverviewState(serializeOverviewState(s)), { open: ['demo'], query: 'rel', searchClosed: [] });
 });
 
@@ -305,13 +306,14 @@ test('filterArtifacts matches title, kind, project, id and the shown session tex
   const byTitle = { ...art('t-1', 'p', '2026-01-01T00:00:00Z'), title: 'Release Notes' };
   const byKind = { ...art('k-1', 'p', '2026-01-01T00:00:00Z'), kind: 'download' };
   const byProject = art('p-1', 'Tooling', '2026-01-01T00:00:00Z');
-  const byId = art('chart-ab12', 'p', '2026-01-01T00:00:00Z');
+  // Every other field of this one differs from its id, so only the id can match.
+  const byId = { ...art('zq-77', 'p', '2026-01-01T00:00:00Z'), title: 'Plain', kind: 'markdown' };
   const bySession = labelled('s-1', 'p', 'Refactor the parser');
   const list = [byTitle, byKind, byProject, byId, bySession];
   assert.deepEqual(filterArtifacts(list, 'rELEASE').map((a) => a.id), ['t-1']);
   assert.deepEqual(filterArtifacts(list, 'DownLoad').map((a) => a.id), ['k-1']);
   assert.deepEqual(filterArtifacts(list, 'tOOLING').map((a) => a.id), ['p-1']);
-  assert.deepEqual(filterArtifacts(list, 'CHART-AB').map((a) => a.id), ['chart-ab12']);
+  assert.deepEqual(filterArtifacts(list, 'ZQ-7').map((a) => a.id), ['zq-77']);
   assert.deepEqual(filterArtifacts(list, 'PARSER').map((a) => a.id), ['s-1']);
 });
 
@@ -339,4 +341,11 @@ test('filterArtifacts with no match is empty, and so are its groups', () => {
   const matched = filterArtifacts([art('a', 'p', '2026-01-01T00:00:00Z')], 'zzzz');
   assert.deepEqual(matched, []);
   assert.deepEqual(groupByProject(matched), []);
+});
+
+test('overview: parseOverviewState cuts a stored query to MAX_QUERY and keeps the open groups', () => {
+  const long = 'q'.repeat(MAX_QUERY * 3);
+  assert.deepEqual(parseOverviewState(JSON.stringify({ open: ['demo'], query: long })), { open: ['demo'], query: 'q'.repeat(MAX_QUERY), searchClosed: [] });
+  const exact = 'q'.repeat(MAX_QUERY);
+  assert.equal(parseOverviewState(JSON.stringify({ open: [], query: exact })).query, exact, 'a query of exactly MAX_QUERY is kept whole');
 });

@@ -119,6 +119,7 @@ try {
         await status.filter({ hasText: `1 of ${all.length} artifacts` }).waitFor();
         assert.deepEqual(await sections(), ['demo']);
         assert.ok(await expanded('demo'));
+        assert.equal((await header('demo').locator('[data-slot="badge"]').textContent()).trim(), '1 artifact', 'the header counts the matching rows');
         await details('Release notes').waitFor();
         await shot('list-filter');
         await header('demo').click();
@@ -157,6 +158,13 @@ try {
             }
             await header(WIDE).scrollIntoViewIfNeeded();
             await shot(`list-${width}`);
+            // A long unbroken query must not widen the column through its no-match message.
+            const long = 'q'.repeat(40);
+            await filter.fill(long);
+            await page.getByText(`No artifacts match “${long}”.`).waitFor();
+            assert.ok(await fits(), `a long no-match query overflows at ${width} px`);
+            await shot(`list-filter-long-${width}`);
+            await filter.press('Escape');
           }
           await page.setViewportSize(viewport);
           await header(WIDE).click();

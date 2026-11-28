@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { AppStatusBadge } from '@/components/AppPanel';
 import { cn } from '@/lib/utils';
 import {
-  filterArtifacts, groupByProject, isGroupOpen, latestOf, openHref, overviewReducer, relativeTime, routeSearch, sessionText, type ArtifactRec,
+  MAX_QUERY, filterArtifacts, groupByProject, isGroupOpen, latestOf, openHref, overviewReducer, relativeTime, routeSearch, sessionText, type ArtifactRec,
 } from '@/lib/artifacts';
 import { readOverviewState, writeOverviewState } from '@/lib/overviewStorage';
 
@@ -55,17 +55,19 @@ export function ArtifactList({ artifacts, project, embedded, onOpenDetail }: {
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape' && state.query !== '') { e.preventDefault(); setQuery(''); } }}
           placeholder="Filter artifacts…"
+          maxLength={MAX_QUERY}
           autoComplete="off"
           spellCheck={false}
           className="pl-8"
         />
       </div>
-      <p role="status" className="text-xs text-muted-foreground empty:sr-only">
+      {/* Always rendered at one line's height: a live region must exist before it speaks, and the list must not jump as filtering starts. */}
+      <p role="status" className="min-h-4 text-xs text-muted-foreground">
         {query ? `${shown.length} of ${artifacts.length} artifacts` : null}
       </p>
       {query && shown.length === 0 ? (
-        <Card className="flex-row flex-wrap items-center gap-3 p-4 text-sm">
-          <p className="min-w-0 break-words">No artifacts match “{query}”.</p>
+        <Card className="min-w-0 flex-row flex-wrap items-center gap-3 p-4 text-sm">
+          <p className="min-w-0 [overflow-wrap:anywhere]">No artifacts match “{query}”.</p>
           <Button type="button" variant="outline" size="sm" onClick={() => { setQuery(''); inputRef.current?.focus(); }}>Clear filter</Button>
         </Card>
       ) : (
@@ -103,12 +105,12 @@ export function ArtifactList({ artifacts, project, embedded, onOpenDetail }: {
                           className={cn('flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5', FOCUS_INSET)}
                         >
                           <span className="min-w-0 basis-full truncate text-sm font-medium sm:flex-1 sm:basis-0">{a.title}</span>
-                          <span className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
+                          <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground sm:flex-nowrap">
                             <Badge variant="secondary">{a.kind}</Badge>
                             {a.app && <AppStatusBadge status={a.app.status} />}
                             <span className="shrink-0">v{v.n}</span>
                             <span className="shrink-0 whitespace-nowrap">{relativeTime(v.publishedAt)}</span>
-                            <span className="min-w-0 truncate sm:max-w-56" title={session}>{session}</span>
+                            <span className="min-w-0 max-w-full truncate sm:max-w-56" title={session}>{session}</span>
                           </span>
                         </a>
                         <Button asChild variant="ghost" size="icon-sm">
