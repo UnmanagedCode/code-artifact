@@ -137,7 +137,7 @@ Every version can be downloaded from `dl/<id>/<n>`; a static or app version down
 
 ## UI
 
-The plugin's own page (nav label "Code Artifact"):
+The plugin's own page (nav label "Artifact"):
 
 - **List**: artifacts grouped by project (projects by name, artifacts newest first). Each project is a header button (chevron, name, artifact count, newest publish time) that expands or collapses its rows; every group starts collapsed. Each artifact is one row: title, kind, the app status (apps), latest version, relative time and the publishing session (its label as plain text, else the 8-character id, else "unknown session"; the full text in a tooltip). Markdown in the label is stripped and a label longer than `MAX_SESSION_LABEL` (`frontend/src/lib/artifacts.ts`) is cut to at most that many code points, backing up to the last space only when it falls past halfway, with `…` appended. Title and session truncate to the row, so a long unbroken one never widens the page; on a phone the row's details wrap under the title, and the session drops to its own line when they don't fit. Clicking a row opens the artifact; its ⓘ **Details** button opens the detail view. An empty state names `publish_artifact`.
 - **Filter**: a search field above the list narrows it as you type (at most `MAX_QUERY` characters, `frontend/src/lib/artifacts.ts`; a longer stored query is cut to that length). Matching ignores case; every space-separated term must appear in the artifact's title, kind, project, id or shown session text. Only groups with a match show, all expanded; collapsing one lasts until the query changes, and clearing the filter (Escape, or **Clear filter** on the no-match message) restores the groups open before. A count `<n> of <total> artifacts` is shown (and announced) while filtering.
@@ -150,7 +150,7 @@ The plugin's own page (nav label "Code Artifact"):
 
 ### Open from code-conductor
 
-- **Show artifacts** sits in the ⋮ menu of each project row in cc's sidebar, under "Code Artifact". Worktree rows have none: an artifact belongs to a project, not a worktree.
+- **Show artifacts** sits in the ⋮ menu of each project row in cc's sidebar, under "Artifact". Worktree rows have none: an artifact belongs to a project, not a worktree.
 - A click opens the list filtered to that project (see **Project filter**) and fetches the list afresh. An already-open page switches in place, without a reload.
 - cc's query is replaced in place with `?project=<name>`, so a reload or Back never repeats the click.
 - A name with no artifacts (cc lists only live projects) shows the project's empty state.

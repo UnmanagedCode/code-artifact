@@ -4,7 +4,7 @@ Interface contracts. Everything is relative to the plugin root; cc mounts it at 
 
 ## Manifest
 
-`conductor.plugin.json`: `id` `code-artifact`, `pluginApi` 1, backend `npm start` (health `/api/health`, ready when stdout matches `listening`), frontend `/` labelled "Code Artifact", `menuItems` (one project-scope item, "Show artifacts", at `/`), MCP endpoint `/api/mcp`.
+`conductor.plugin.json`: `id` `code-artifact`, `pluginApi` 1, backend `npm start` (health `/api/health`, ready when stdout matches `listening`), frontend `/` labelled "Artifact" in the Apps-menu category "Review & knowledge" with icon `cloud-upload`, `menuItems` (one project-scope item, "Show artifacts", at `/`), MCP endpoint `/api/mcp`.
 
 ## UI query
 
