@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "pluginApi": 1,
   "backend": { "start": "npm start", "healthPath": "/api/health", "readyWhen": "listening" },
-  "frontend": { "path": "/", "navLabel": "Code Artifact" },
+  "frontend": { "path": "/", "navLabel": "Artifact", "category": "Review & knowledge", "icon": "cloud-upload" },
   "menuItems": [{ "label": "Show artifacts", "scope": "project", "path": "/" }],
   "mcp": {
     "endpoint": "/api/mcp",
