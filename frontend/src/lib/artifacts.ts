@@ -86,16 +86,15 @@ export function menuArrival(search: string, current: Route): { route: Route; sea
 
 export const latestOf = (a: ArtifactRec): VersionRec => a.versions[a.versions.length - 1];
 
-/** Artifacts grouped by project: projects by name, artifacts newest latest-version first. */
+const newestFirst = (x: ArtifactRec, y: ArtifactRec): number => latestOf(y).publishedAt.localeCompare(latestOf(x).publishedAt);
+
+/** Artifacts grouped by project: artifacts newest latest-version first; projects by their newest artifact's latest version, newest first, ties by name. */
 export function groupByProject(artifacts: ArtifactRec[]): { project: string; artifacts: ArtifactRec[] }[] {
   const groups = new Map<string, ArtifactRec[]>();
   for (const a of artifacts) groups.set(a.project, [...(groups.get(a.project) ?? []), a]);
-  return [...groups.keys()]
-    .sort((x, y) => x.localeCompare(y))
-    .map((project) => ({
-      project,
-      artifacts: groups.get(project)!.sort((x, y) => latestOf(y).publishedAt.localeCompare(latestOf(x).publishedAt)),
-    }));
+  return [...groups]
+    .map(([project, rows]) => ({ project, artifacts: rows.sort(newestFirst) }))
+    .sort((x, y) => newestFirst(x.artifacts[0], y.artifacts[0]) || x.project.localeCompare(y.project));
 }
 
 // Overview: collapse and filter state.

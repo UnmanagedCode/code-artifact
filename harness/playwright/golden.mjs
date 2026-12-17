@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
 import { seed } from './seed.mjs';
-import { MAX_QUERY } from '../../frontend/src/lib/artifacts.ts';
+import { MAX_QUERY, groupByProject } from '../../frontend/src/lib/artifacts.ts';
 
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
@@ -57,6 +57,7 @@ try {
 
         // List, grouped by project, every group collapsed.
         const sections = () => page.locator('main section[aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+        const byRecency = async () => groupByProject((await (await fetch(`${world.url}/api/artifacts`)).json()).artifacts).map((g) => g.project);
         const header = (p) => page.locator(`main section[aria-label="${p}"] > h2 > button`);
         const expanded = async (p) => (await header(p).getAttribute('aria-expanded')) === 'true';
         const expand = async (p) => { if (!(await expanded(p))) await header(p).click(); };
@@ -69,7 +70,8 @@ try {
         await page.goto(world.url);
         await page.getByRole('heading', { name: 'Code Artifact', level: 1 }).waitFor();
         await header('demo').waitFor();
-        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
+        assert.deepEqual(await sections(), await byRecency());
+        assert.equal((await sections()).at(-1), 'tools', 'groups by recency, not name: tools holds only the oldest-published artifact');
         assert.equal(await page.locator('main section[aria-label] > h2 > button[aria-expanded="false"]').count(), 3, 'every group starts collapsed');
         assert.equal(await page.locator('main li:visible').count(), 0, 'no row shows while collapsed');
         await shot('list');
@@ -137,7 +139,7 @@ try {
         assert.equal(await filter.inputValue(), '');
         assert.ok(await filter.evaluate((el) => el === document.activeElement), 'Clear filter focuses the field');
         assert.equal((await status.textContent()).trim(), '');
-        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
+        assert.deepEqual(await sections(), await byRecency());
         assert.ok(await expanded('demo') && await expanded('tools') && !(await expanded(WIDE)), 'clearing restores the groups open before the search');
         await filter.fill('demo');
         await filter.press('Escape');
@@ -290,7 +292,7 @@ try {
         await header('tools').waitFor();
         await expand('tools');
         await details('Demo site').waitFor();
-        assert.deepEqual(await sections(), ['demo', 'tools', WIDE]);
+        assert.deepEqual(await sections(), await byRecency());
         assert.equal(await search(), '', 'an empty query: location.search reads "" for a bare "?"');
         assert.ok(!(await rowHref()).has('project'), 'an unfiltered row link carries no project');
 

@@ -12,13 +12,27 @@ const art = (id, project, publishedAt) => ({
   versions: [{ n: 1, title: id, publishedAt, sessionId: null, sessionLabel: null, source: { name: 'x', type: 'file' }, bytes: 1, files: 1, versionLink: `http://cc.internal/#plugin/code-artifact/a/${id}/v/1/` }],
 });
 
-test('groupByProject sorts projects by name and artifacts newest first', () => {
+test('groupByProject orders projects by their newest artifact, not by name or input order', () => {
   const groups = groupByProject([
-    art('old-b', 'beta', '2026-01-01T00:00:00Z'), art('x', 'alpha', '2026-01-02T00:00:00Z'),
-    art('new-b', 'beta', '2026-03-01T00:00:00Z'), art('mid-b', 'beta', '2026-02-01T00:00:00Z'),
+    art('a-old', 'alpha', '2026-01-15T00:00:00Z'), art('c1', 'charlie', '2026-01-01T00:00:00Z'),
+    art('b1', 'bravo', '2026-03-01T00:00:00Z'), art('a-new', 'alpha', '2026-02-01T00:00:00Z'),
   ]);
-  assert.deepEqual(groups.map((g) => g.project), ['alpha', 'beta']);
-  assert.deepEqual(groups[1].artifacts.map((a) => a.id), ['new-b', 'mid-b', 'old-b']);
+  assert.deepEqual(groups.map((g) => g.project), ['bravo', 'alpha', 'charlie']);
+  assert.deepEqual(groups[1].artifacts.map((a) => a.id), ['a-new', 'a-old']);
+});
+
+test('groupByProject ranks a project by its artifact\'s latest version, not its first', () => {
+  const y = art('y', 'yankee', '2026-05-01T00:00:00Z');
+  const z = art('z', 'zulu', '2026-01-01T00:00:00Z');
+  z.versions.push({ ...z.versions[0], n: 2, publishedAt: '2026-06-01T00:00:00Z' });
+  assert.deepEqual(groupByProject([y, z]).map((g) => g.project), ['zulu', 'yankee']);
+});
+
+test('groupByProject breaks a recency tie by project name', () => {
+  const alpha = art('a', 'alpha', '2026-01-01T00:00:00Z');
+  const beta = art('b', 'beta', '2026-01-01T00:00:00Z');
+  assert.deepEqual(groupByProject([beta, alpha]).map((g) => g.project), ['alpha', 'beta']);
+  assert.deepEqual(groupByProject([alpha, beta]).map((g) => g.project), ['alpha', 'beta']);
 });
 
 test('groupByProject orders by the latest version, not the first', () => {
