@@ -44,7 +44,7 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 - `project` matches `^[a-zA-Z0-9._-]+$` (at most 100 characters); `artifact` matches `ID_RE` (`src/links.js`).
 - `update_artifact` refuses a `project` key with `PROJECT_FIXED`.
 - `show_artifact` answers `{text, widget:{version:1, path:"/widget/show", title, fit, height, width?}}`, the reply field of cc's chat widgets; `width` is left out for `fit:"stretch"`. Limits, enum and defaults are in `src/show.js`. Without `widgetVersion` it refuses `WIDGETS_UNSUPPORTED`, before checking the arguments.
-- **Permanent:** every chat that showed a page keeps naming `widget/show` and passing `arguments.html`. Neither is ever renamed.
+- **Permanent:** every chat that showed a page keeps naming `widget/show` and passing `arguments.html`, and pages in old chats call `ccChat.reply` and `ccChat.onReplies`. None of these is ever renamed.
 
 ## Refusal codes
 
@@ -118,7 +118,7 @@ Every non-GET/HEAD/OPTIONS request needs `Content-Type: application/json` (else 
 | `GET dl/:id/:n` | `Content-Disposition: attachment`: the stored file (`Content-Type` from its extension), or a `<id>-v<n>.tar.gz` of a static site's or an app's published tree; a sandboxing CSP (`DL_CSP` in `src/serve.js`: `sandbox; default-src 'none'; …`, no script source) in place of the plugin CSP; `nosniff` |
 | `GET _page/page.css`, `_page/fallback.css`, `_page/theme-init.js`, `_page/nav.js`, `_page/app-page.js`, `_page/relay.js`, `_page/update-check.js` | Assets of the server-rendered pages |
 | `GET widget/show` | The chat widget page of `show_artifact`: constant, needs no store, ignores the query string; loads cc's `pluginBridge.js` and `_page/show.js`, which draws `arguments.html` from `ccBridge.onToolCall` and from nowhere else; `Cache-Control: no-cache`; `Content-Security-Policy: frame-ancestors 'self'` |
-| `GET _page/show.js` | The script of the widget page |
+| `GET _page/show.js` | The script of the widget page; draws the call and gives the shown page `ccChat` (see **Chat replies**) |
 | `GET _page/report.js` | The `ccArtifact.report()` helper for artifact pages (see **Artifact reports**) |
 
 Per kind at the version root: `markdown` and `download` answer a page with the same header bar as the static wrapper (relative **Artifacts** link, title, badge and, on markdown, the Download link; the `download` page's bar has no Download link, its landing card does), followed by the `role="status"` region (any deeper subpath is 404; an image download's page embeds `<img src="…dl/<id>/<n>">`, relative, the page's concrete version); `static` answers a plugin-rendered wrapper page (the shared page shell: bridge, theme, `nav.js`; a header bar with a relative **Artifacts** link to `?project=<name>`, title, `v<n>` latest or pinned and the Download link; and a same-origin iframe, not sandboxed) at any safe subpath, whose iframe `src` is the relative URL `raw/<id>/<n>/<subpath>` (the current latest `n` for a latest URL; a query string is forwarded). The raw route serves the files: `index.html` for a directory URL, a relative `301` for a directory without a trailing slash, never a listing, never a dotfile. A path segment that is empty, `.`/`..`, dot-led, or holds `/`, `\` or NUL after decoding is 404, as is anything whose real path leaves the version's `content/`.
@@ -173,6 +173,25 @@ A static or app page calls `ccArtifact.report(data)` to send JSON to the session
 ````
 
 The JSON is not re-serialized (large numbers keep their digits). Backticks only occur inside JSON strings, so the escape keeps the title and the data valid, equivalent JSON, and neither can open or close a fence.
+
+## Chat replies
+
+A page shown by `show_artifact` sends a message back to its chat through `window.ccChat` (`assets/show.js`), set before the page's first script runs.
+
+| Function | Result |
+|---|---|
+| `ccChat.reply(text)` | `Promise<{ok, code?}>`: cc's `sendReply` answer, unchanged, so `code` is cc's own |
+| `ccChat.onReplies(fn)` | nothing. Calls `fn(replies)` synchronously at once, and again each time cc sends the call. `replies`: the texts sent from this page so far, oldest first |
+
+| Object | Exists only in | Sends to |
+|---|---|---|
+| `ccChat` | a shown page (`show_artifact`) | the chat the page is in |
+| `ccArtifact` | a published page (see **Artifact reports**) | the session that published the viewed version |
+
+- cc trims `text`, so `replies` holds the trimmed form.
+- `fn` may run again with an unchanged list.
+- `ok: true` means cc accepted the message; `replies` may follow later.
+- The codes are owned by cc's `docs/plugins/widgets.md` ("What the page receives").
 
 ## App proxy
 

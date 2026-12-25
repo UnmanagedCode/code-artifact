@@ -97,13 +97,42 @@ Worked example, `keep` (a Vite scaffold published without `node_modules`):
 - The HTML runs unsandboxed and without the plugin's CSP, with cc's API reach (the same trusted stance as a static site). Scripts run, and libraries and styles load from full `https` URLs.
 - **Theme:** text, background, links and form controls follow cc's light or dark theme, live, until the page sets its own `color-scheme` or colours.
 - **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text.
-- **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing, and to publish large or lasting pages instead. Workers have the tool too.
+- **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing or `AskUserQuestion` cannot ask it, and to publish large or lasting pages instead. Workers have the tool too.
+
+### Getting an answer back
+
+A shown page can send the user's answer to the agent (contract: [protocol.md](protocol.md#chat-replies)).
+
+- `ccChat.reply(text)` sends `text` as the user's next message in the chat the page is shown in, with cc's **From a widget** badge.
+- Draw the answered state from `ccChat.onReplies(fn)`: it survives a chat reload. A reply does not redraw the page.
+- Disable the buttons while sending: each call sends a message.
+
+```html
+<p>Deploy to production?</p>
+<div id="answer"></div>
+<script>
+const answer = document.getElementById('answer');
+ccChat.onReplies((replies) => {
+  if (replies.length) { answer.textContent = `Answered: ${replies.at(-1)}`; return; }
+  answer.innerHTML = '<button>Yes</button> <button>No</button> <span role="status"></span>';
+  const buttons = answer.querySelectorAll('button');
+  for (const button of buttons) button.onclick = async () => {
+    buttons.forEach((b) => { b.disabled = true; });
+    const { ok, code } = await ccChat.reply(button.textContent);
+    if (ok) return; // onReplies draws the answered state
+    answer.querySelector('span').textContent = `Not sent: ${code}`;
+    buttons.forEach((b) => { b.disabled = false; });
+  };
+});
+</script>
+```
 
 Known limits:
 
 - The page goes away with its call: a rewind, or cc pruning the call. The HTML stays in the agent's context.
-- A link without `target="_blank"` replaces the page inside the frame, a `cc.internal` link included, and `location.reload()` blanks it, until the chat is reloaded.
-- Relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available.
+- A link without `target="_blank"` replaces the page inside the frame, a `cc.internal` link included, and `location.reload()` or a `<form>` submitted without `preventDefault()` blanks it, until the chat is reloaded.
+- Relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available: use `ccChat.reply()`; it goes to this chat, not to a publishing session.
+- Rewinding past a reply removes it from `onReplies`.
 - `prefers-color-scheme` follows the OS, not cc. A page that sets only a text or only a background colour can be unreadable in one theme.
 - The page cannot size itself; taller content scrolls.
 - A conductor that is already running gets the tool and the convention at its next spawn or resume.

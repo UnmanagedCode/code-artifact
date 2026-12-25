@@ -691,7 +691,7 @@
       },
       {
         "name": "show_artifact",
-        "description": "Show an HTML page in the chat at this call, without publishing or saving it, so it is safe in plan mode. Scripts run, and libraries and styles load from full https URLs; local files do not load, so inline their content. The page follows cc's light or dark theme until it sets colours: then set text and background together, using light-dark() rather than prefers-color-scheme. Give external links target=\"_blank\", or they replace the page. Nothing the user does in the page reaches you.",
+        "description": "Show an HTML page in the chat at this call, without publishing or saving it, so it is safe in plan mode. Scripts run, and libraries and styles load from full https URLs; local files do not load, so inline their content. The page follows cc's light or dark theme until it sets colours: then set text and background together, using light-dark() rather than prefers-color-scheme. Give external links target=\"_blank\", or they replace the page. An answer from the user reaches you only if the page calls `ccChat.reply(text)`, which resolves `{ok, code}`; `text` arrives as the user's next message, so if you need it, end your turn after showing the page. `ccChat.onReplies(fn)` calls `fn` at once and after each reply with the array of all texts sent so far: draw the answered state from it.",
         "inputSchema": {
           "type": "object",
           "properties": {
