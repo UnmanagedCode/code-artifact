@@ -236,6 +236,8 @@ export function contentRouter(getStore, apps) {
     if (record.kind === 'static' || record.kind === 'app') {
       res.attachment(`${id}-v${version.n}.tar.gz`);
       res.type('application/gzip');
+      // A client that already left has had its 'close': a pack started now would keep its files open.
+      if (res.destroyed) return;
       // strict: a path that cannot be packed fails the download instead of being left out of it.
       const pack = Readable.fromWeb(tar.c({ gzip: true, portable: true, strict: true, cwd: content }, ['.']));
       pack.on('error', (e) => { console.error('code-artifact: pack failed:', e); res.destroy(e); });

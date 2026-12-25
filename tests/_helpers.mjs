@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -45,6 +46,14 @@ export async function openUnder(root) {
   const fds = await fsp.readdir('/proc/self/fd');
   const targets = await Promise.all(fds.map((fd) => fsp.readlink(`/proc/self/fd/${fd}`).catch(() => '')));
   return targets.filter((p) => p === real || p.startsWith(`${real}/`));
+}
+
+/** Asserts that no entry of the .tar.gz bytes records an owner. A plain pack by root records uid and gid 0, so unset is not "falsy". */
+export async function assertNoOwner(bytes) {
+  const owners = [];
+  await tar.list({ input: bytes, strict: true, onEntry: (e) => owners.push([e.uid, e.gid, e.uname || undefined, e.gname || undefined]) });
+  assert.ok(owners.length > 0, 'the archive has entries');
+  for (const owner of owners) assert.deepEqual(owner, [undefined, undefined, undefined, undefined]);
 }
 
 /** A .tar.gz of `dir`'s contents (or of `dir` itself under its own name with `wrap`). */

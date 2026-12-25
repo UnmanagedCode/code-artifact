@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { inspectSource } from '../src/source.js';
 import { resolveKind } from '../src/kinds.js';
 import { stageContent } from '../src/ingest.js';
-import { fixtureDir, fixtureFile, openUnder, packDir, publish, rawTarball, startApp, tmp } from './_helpers.mjs';
+import { assertNoOwner, fixtureDir, fixtureFile, openUnder, packDir, publish, rawTarball, startApp, tmp } from './_helpers.mjs';
 
 const refusal = (code) => (e) => e.code === code;
 
@@ -156,8 +156,9 @@ async function damaged(t) {
   };
 }
 
-test('a truncated or damaged tarball is BAD_ARCHIVE', async (t) => {
+test('the listing alone, and the ingest, refuse a truncated or damaged tarball as BAD_ARCHIVE', async (t) => {
   for (const [what, file] of Object.entries(await damaged(t))) {
+    await assert.rejects(inspectSource(file, 'static'), refusal('BAD_ARCHIVE'), `listing: ${what}`);
     await assert.rejects(stage(t, file, 'static'), refusal('BAD_ARCHIVE'), what);
   }
 });
@@ -213,12 +214,9 @@ test('an unreadable tarball fails with the filesystem error, not BAD_ARCHIVE', {
 
 test('a packed download is gzip and records no owner', async (t) => {
   const { staging } = await stage(t, await fixtureDir(t, { 'a.txt': 'x' }, 'pkg'));
-  const file = path.join(staging, 'content/pkg.tar.gz');
-  assert.deepEqual([...(await fsp.readFile(file)).subarray(0, 2)], [0x1f, 0x8b]);
-  const owners = [];
-  await tar.list({ file, onEntry: (e) => owners.push(e.uid || e.gid || e.uname || e.gname) });
-  assert.ok(owners.length > 0);
-  assert.ok(owners.every((o) => !o), String(owners));
+  const bytes = await fsp.readFile(path.join(staging, 'content/pkg.tar.gz'));
+  assert.deepEqual([...bytes.subarray(0, 2)], [0x1f, 0x8b]);
+  await assertNoOwner(bytes);
 });
 
 const stagingLeftovers = (app) => fsp.readdir(path.join(app.storeDir, '.staging'));
@@ -248,4 +246,20 @@ test('a directory download that cannot be packed leaves nothing staged', { skip:
   const { data } = await app.mcp('publish_artifact', { path: dir, title: 'x' });
   assert.equal(data.code, 'INTERNAL');
   assert.deepEqual(await stagingLeftovers(app), []);
+});
+
+test('a directory that vanishes before it is packed fails the publish and leaves nothing staged', async (t) => {
+  const app = await startApp(t);
+  const dir = await fixtureDir(t, { 'a.txt': 'x' });
+  const mkdir = fsp.mkdir;
+  // Ingest makes content/ after it has walked the source and before it packs it.
+  t.mock.method(fsp, 'mkdir', async (target, options) => {
+    if (path.basename(String(target)) === 'content') await fsp.rm(dir, { recursive: true });
+    return mkdir(target, options);
+  });
+  t.mock.method(console, 'error', () => {});
+  const { data } = await app.mcp('publish_artifact', { path: dir, title: 'x' });
+  assert.equal(data.code, 'INTERNAL');
+  assert.deepEqual(await stagingLeftovers(app), []);
+  assert.deepEqual((await app.get('/api/artifacts')).data.artifacts, []);
 });
