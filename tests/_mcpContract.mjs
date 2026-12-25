@@ -25,6 +25,7 @@ export function checkReply(tool, format, status, body) {
   if (format === 'json') {
     assert.deepEqual(Object.keys(body), ['structured'], `${tool}: json reply keys`);
     assert.ok(isPlainObject(body.structured), `${tool}: structured is not an object`);
+    if (tool === 'show_artifact') return; // no outputSchema to match: cc never calls it in json
     const errors = validate(SCHEMAS[tool], body.structured);
     assert.deepEqual(errors, [], `${tool}: structured does not match its outputSchema:\n${errors.join('\n')}`);
     return;

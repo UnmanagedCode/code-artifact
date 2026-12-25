@@ -31,7 +31,7 @@ Node ESM backend (Express 4) plus a React/Vite/Tailwind v4 UI, one package. Cont
 | `src/mcpText.js` | Text views of the MCP tools: pure `(data, args) → string` |
 | `src/api.js` | REST router for the UI |
 | `src/serve.js` | `a/…`, `raw/…`, `dl/…`, `_page/…`, `widget/show` |
-| `src/pages.js` | The shared `bar()` header used by every artifact page, the markdown page, download landing page (with the inline image preview, `isPreviewImage`) the static and app wrapper (`staticPage`, `appPage`) templates and the chat widget page (`showPage`) |
+| `src/pages.js` | The shared `bar()` header used by every artifact page, the markdown page, download landing page (with the inline image preview, `isPreviewImage`) and the static and app wrapper (`staticPage`, `appPage`) templates and the chat widget page (`showPage`) |
 | `src/webui.js` | Security headers, JSON-only mutation gate, UI mount, terminal handlers |
 | `src/http.js` | `wrap` (async handler errors), `refusalJson`, `plain` |
 | `assets/page.css` | Styles of the server-rendered pages (tokens only) |

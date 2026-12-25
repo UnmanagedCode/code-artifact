@@ -52,6 +52,12 @@ test('a value past a limit, an unknown key, a blank title and an empty html are 
   }
 });
 
+test('a json call answers {structured} alone, even when it offers widgetVersion', async (t) => {
+  const app = await startApp(t);
+  const { data } = await app.mcp('show_artifact', ARGS, undefined, 'json', { widgetVersion: 1 });
+  assert.deepEqual(Object.keys(data), ['structured']);
+});
+
 test('a call that offers no widgetVersion is WIDGETS_UNSUPPORTED, even with bad arguments, and has no widget', async (t) => {
   const app = await startApp(t);
   for (const args of [ARGS, { bogus: 1 }]) {
@@ -103,4 +109,12 @@ test('the widget path reaches the page under the mount, and the page reaches cc\
   assert.equal(new URL(bridge, url).pathname, '/pluginBridge.js');
   const own = /<script src="([^"]*_page\/show\.js)"/.exec(page.text)[1];
   assert.equal((await app.get(new URL(own, url).pathname.slice(mount.length))).status, 200);
+});
+
+test('GET _page/show.js serves assets/show.js as JavaScript', async (t) => {
+  const app = await startApp(t, { unconfigured: true });
+  const res = await app.get('/_page/show.js');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /javascript/);
+  assert.equal(res.text, await fsp.readFile(new URL('../assets/show.js', import.meta.url), 'utf8'));
 });

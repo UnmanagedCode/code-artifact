@@ -29,6 +29,13 @@ test('a call with no format is answered as text for every tool that works on pub
   }
 });
 
+test('arguments that are an array, an empty one included, are INVALID_ARGUMENT', async (t) => {
+  const app = await startApp(t);
+  for (const args of [[], ['project']]) {
+    assert.equal((await app.mcp('list_artifacts', args)).data.code, 'INVALID_ARGUMENT', JSON.stringify(args));
+  }
+});
+
 test('format "text" answers {text} and format "json" answers {structured}', async (t) => {
   const app = await startApp(t);
   const text = await app.mcp('list_artifacts', {}, undefined, 'text');
