@@ -1,17 +1,18 @@
 import express from 'express';
 import { refusalJson, wrap } from './http.js';
+import { MCP_BODY_LIMIT } from './limits.js';
 
 /** The REST API behind the UI; thin wrappers over the shared ops. */
 export function apiRouter({ ops, tools, handleMcp }) {
   const r = express.Router();
-  r.use(express.json());
-
-  r.get('/health', (_req, res) => res.json({ ok: true }));
-
-  r.post('/mcp', wrap(async (req, res) => {
+  // Before the general parser, whose 100 KB default would answer a larger page with an opaque 413.
+  r.post('/mcp', express.json({ limit: MCP_BODY_LIMIT }), wrap(async (req, res) => {
     const { status, body } = await handleMcp(tools, req.body);
     res.status(status).json(body);
   }));
+  r.use(express.json());
+
+  r.get('/health', (_req, res) => res.json({ ok: true }));
 
   r.get('/artifacts', wrap(async (req, res) => {
     const { project, kind } = req.query;

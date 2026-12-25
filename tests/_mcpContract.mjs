@@ -1,11 +1,11 @@
 // The MCP reply contract as cc enforces it: a refusal is {error, code, details?} in either format; a json success is exactly
-// {structured} matching the tool's manifest outputSchema; a text success is {text} (a string).
+// {structured} matching a typed tool's manifest outputSchema; a text success is {text} (a string), and for show_artifact may add `widget`.
 import fsp from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { checkSchema, validate } from './_jsonSchemaSubset.mjs';
 
 export const manifest = JSON.parse(await fsp.readFile(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
-export const SCHEMAS = Object.fromEntries(manifest.mcp.tools.map((t) => [t.name, t.outputSchema]));
+export const SCHEMAS = Object.fromEntries(manifest.mcp.tools.filter((t) => t.outputSchema).map((t) => [t.name, t.outputSchema]));
 for (const schema of Object.values(SCHEMAS)) checkSchema(schema);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -29,6 +29,7 @@ export function checkReply(tool, format, status, body) {
     assert.deepEqual(errors, [], `${tool}: structured does not match its outputSchema:\n${errors.join('\n')}`);
     return;
   }
-  assert.ok(subset(Object.keys(body), ['text', 'meta']), `${tool}: text reply keys ${Object.keys(body)}`);
+  const allowed = ['text', 'meta', ...(tool === 'show_artifact' ? ['widget'] : [])];
+  assert.ok(subset(Object.keys(body), allowed), `${tool}: text reply keys ${Object.keys(body)}`);
   assert.equal(typeof body.text, 'string', `${tool}: text reply`);
 }

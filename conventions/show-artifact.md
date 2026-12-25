@@ -1,0 +1,1 @@
+Call `mcp__code-conductor__code-artifact__show_artifact` only when text cannot show the thing: a diagram, comparison, mockup or small chart. Its HTML stays in your context on every later turn, so publish a large page, or anything worth keeping, with `publish_artifact` instead.

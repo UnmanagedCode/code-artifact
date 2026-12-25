@@ -6,7 +6,7 @@ What a user and an agent see. Interface contracts are in [protocol.md](protocol.
 
 An agent publishes a local file, directory or `.tar.gz` with the `publish_artifact` MCP tool and gets a deep link. Artifacts are immutable and versioned: `update_artifact` adds a version, earlier versions stay.
 
-Every tool answers in both formats cc asks for. JSON is the complete data, shaped by the tool's `outputSchema` in the manifest. Text is prose for agents; there `list_artifacts` shows each artifact's latest version and points at `get_artifact` for all of them. A refusal carries its code in both.
+Every tool that works on published artifacts answers in both formats cc asks for (`show_artifact` is text only). JSON is the complete data, shaped by the tool's `outputSchema` in the manifest. Text is prose for agents; there `list_artifacts` shows each artifact's latest version and points at `get_artifact` for all of them. A refusal carries its code in both.
 
 ### Kind inference
 
@@ -83,6 +83,31 @@ Worked example, `keep` (a Vite scaffold published without `node_modules`):
 ### Deleting
 
 `delete_artifact` removes a whole artifact, or one version when `version` is given. Version numbers are never reused. The only remaining version cannot be deleted on its own (`LAST_VERSION`).
+
+## Showing without publishing
+
+`show_artifact` shows an HTML page in the chat, at the call: a diagram, comparison, mockup or small chart that does not need to be kept. It takes `html` (a complete document or a fragment) and a `title` (the caption). Nothing is stored: no artifact, version, list entry or link. The chat holds the call, so the page shows again after a reload or a restart, and it works while the store is unconfigured. It publishes nothing, so it is safe in plan mode.
+
+| `fit` | Box | Default size |
+|---|---|---|
+| `stretch` (default) | as wide as the chat; the layout must reflow | 400 px high |
+| `scale` | laid out at `width` × `height`, shrunk as a whole to fit a narrower chat | 720 × 400 px |
+| `fixed` | always `width` × `height`, scrolling sideways in a narrower chat | 720 × 400 px |
+
+- The HTML runs unsandboxed and without the plugin's CSP, with cc's API reach (the same trusted stance as a static site). Scripts run, and libraries and styles load from full `https` URLs.
+- **Theme:** text, background, links and form controls follow cc's light or dark theme, live, until the page sets its own `color-scheme` or colours.
+- **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text.
+- **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing, and to publish large or lasting pages instead. Workers have the tool too.
+
+Known limits:
+
+- The page goes away with its call: a rewind, or cc pruning the call. The HTML stays in the agent's context.
+- A link without `target="_blank"` replaces the page inside the frame, a `cc.internal` link included, and `location.reload()` blanks it, until the chat is reloaded.
+- Relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available.
+- `prefers-color-scheme` follows the OS, not cc. A page that sets only a text or only a background colour can be unreadable in one theme.
+- The page cannot size itself; taller content scrolls.
+- A conductor that is already running gets the tool and the convention at its next spawn or resume.
+- Rendering is verified in Chromium only.
 
 ## Viewing
 

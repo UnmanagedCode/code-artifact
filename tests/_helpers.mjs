@@ -156,9 +156,9 @@ export async function startApp(t, { ccUrl = null, limits, distDir, storeDir, unc
     get: (url) => send('GET', url),
     post: (url, body) => send('POST', url, body),
     del: (url) => send('DELETE', url, undefined),
-    /** An MCP call in `format` (default json; null omits the key, as an old cc does). Every reply is checked against the reply contract. */
-    mcp: async (tool, args, caller = { sessionId: 'sess-1', project: 'proj-a' }, format = 'json') => {
-      const res = await send('POST', '/api/mcp', { tool, arguments: args, caller, ...(format === null ? {} : { format }) });
+    /** An MCP call in `format` (default json; null omits the key, as an old cc does), with `extra` envelope fields. Every reply is checked against the reply contract. */
+    mcp: async (tool, args, caller = { sessionId: 'sess-1', project: 'proj-a' }, format = 'json', extra = {}) => {
+      const res = await send('POST', '/api/mcp', { tool, arguments: args, caller, ...(format === null ? {} : { format }), ...extra });
       checkReply(tool, format ?? 'text', res.status, res.data);
       return res;
     },

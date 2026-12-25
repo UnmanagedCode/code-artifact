@@ -1,15 +1,17 @@
-// Pins the manifest: identity, flat tool schemas inside cc's validator subset, tool names equal the handler names, health path answers, menu items.
+// Pins the manifest: identity, flat tool schemas inside cc's validator subset, tool names equal the handler names, health path answers, menu items,
+// show_artifact's limits and the conductor convention.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import { PLUGIN_ID } from '../src/links.js';
 import { createTools } from '../src/mcp.js';
 import { KINDS } from '../src/kinds.js';
+import { FITS, HEIGHT, TITLE_MAX, WIDTH } from '../src/show.js';
 import { startApp } from './_helpers.mjs';
 import { checkSchema } from './_jsonSchemaSubset.mjs';
 
 const manifest = JSON.parse(await fsp.readFile(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
-const ALLOWED_PROP_KEYS = new Set(['type', 'enum', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum', 'description']);
+const ALLOWED_PROP_KEYS = new Set(['type', 'enum', 'minLength', 'maxLength', 'pattern', 'minimum', 'maximum', 'description', 'default']);
 
 test('the manifest identifies the plugin for pluginApi 1', () => {
   assert.equal(manifest.id, PLUGIN_ID);
@@ -40,8 +42,9 @@ test('kind enums equal the supported kinds', () => {
 
 const byName = (name) => manifest.mcp.tools.find((t) => t.name === name);
 
-test('every tool declares an outputSchema inside cc\'s subset with an object root', () => {
-  for (const tool of manifest.mcp.tools) {
+test('every tool except show_artifact declares an outputSchema inside cc\'s subset with an object root', () => {
+  assert.ok(!('outputSchema' in byName('show_artifact')), 'cc offers widgets on text calls only');
+  for (const tool of manifest.mcp.tools.filter((t) => t.name !== 'show_artifact')) {
     assert.ok(tool.outputSchema, `${tool.name} has no outputSchema`);
     checkSchema(tool.outputSchema);
     assert.equal(tool.outputSchema.type, 'object', tool.name);
@@ -87,7 +90,7 @@ test('the declared healthPath and mcp endpoint exist on the server', async (t) =
 test('the tool set carries no process lifecycle: Start, Stop and logs are the UI\'s', () => {
   assert.deepEqual(
     manifest.mcp.tools.map((t) => t.name).sort(),
-    ['delete_artifact', 'get_artifact', 'list_artifacts', 'publish_artifact', 'update_artifact'],
+    ['delete_artifact', 'get_artifact', 'list_artifacts', 'publish_artifact', 'show_artifact', 'update_artifact'],
   );
 });
 
@@ -106,4 +109,23 @@ test('menuItems open the UI root at project scope only', () => {
     assert.equal(item.scope, 'project', 'artifacts carry no worktree');
     assert.equal(item.path, manifest.frontend.path, 'only the UI document handles a menu arrival');
   }
+});
+
+test('show_artifact\'s limits, enum and defaults equal the ones the handler applies', () => {
+  const { fit, width, height, title } = byName('show_artifact').inputSchema.properties;
+  assert.deepEqual(fit.enum, FITS);
+  assert.equal(fit.default, FITS[0]);
+  assert.deepEqual({ min: width.minimum, max: width.maximum, default: width.default }, WIDTH);
+  assert.deepEqual({ min: height.minimum, max: height.maximum, default: height.default }, HEIGHT);
+  assert.equal(title.maxLength, TITLE_MAX);
+});
+
+test('the convention is for the conductor, its file exists, and every tool it names is in the manifest', async () => {
+  assert.equal(manifest.conventions.length, 1);
+  const [convention] = manifest.conventions;
+  assert.equal(convention.scope, 'conductor');
+  const text = await fsp.readFile(new URL(`../${convention.file}`, import.meta.url), 'utf8');
+  const named = [...text.matchAll(/`(?:mcp__code-conductor__code-artifact__)?([a-z]+_artifacts?)`/g)].map((m) => m[1]);
+  assert.ok(named.includes('show_artifact'));
+  for (const name of named) assert.ok(byName(name), `${name} is not in the manifest`);
 });
