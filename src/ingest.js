@@ -112,7 +112,7 @@ export async function stageContent(info, kind, stagingDir, limits = LIMITS) {
     const walked = await walkTree(info.path, limits);
     const file = `${info.name}.tar.gz`;
     await fsp.mkdir(contentDir, { recursive: true });
-    await tar.c({ gzip: true, portable: true, file: path.join(contentDir, file), cwd: info.path }, ['.']);
+    await tar.c({ gzip: true, portable: true, strict: true, file: path.join(contentDir, file), cwd: info.path }, ['.']);
     const { size } = await fsp.stat(path.join(contentDir, file));
     return { bytes: size, files: walked.files.length, file };
   }

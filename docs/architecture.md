@@ -78,7 +78,7 @@ Node ESM backend (Express 4) plus a React/Vite/Tailwind v4 UI, one package. Cont
 ## Ingest safety
 
 - A directory is walked with `lstat`: a symlink or any non-file, non-directory entry is `UNSAFE_ENTRY`, as is a name with a backslash. Files are copied with `COPYFILE_EXCL`.
-- A tarball goes through a listing, an extraction and a walk: the listing with `tar.Parser` that allows only file and directory entries with safe paths and checks the caps (aborting early); the extraction uses `strict` and a type filter; the walk is the one used for directories.
+- A tarball goes through a listing, an extraction and a walk: the listing with `tar.list` that allows only file and directory entries with safe paths and checks the caps (aborting early); the extraction uses `strict` and a type filter; the walk is the one used for directories.
 - The sole-top-dir rule applies to tarballs only: one root entry that is a directory becomes the root.
 - Failure removes the staging dir; the source is never modified.
 - A static source with a root `v/<number>` is `RESERVED_PATH`: the pinned-version route would shadow it.

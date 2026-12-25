@@ -44,8 +44,7 @@ test('publishing spawns nothing: no process, no log, no working copy', async (t)
 
 async function entriesOf(buffer) {
   const names = [];
-  const parser = new tar.Parser({ onReadEntry: (e) => { names.push(e.path.replace(/^\.\//, '')); e.resume(); } });
-  await new Promise((resolve, reject) => { parser.on('end', resolve); parser.on('error', reject); parser.end(buffer); });
+  await tar.list({ input: buffer, strict: true, onEntry: (e) => names.push(e.path.replace(/^\.\//, '')) });
   return names.filter((n) => n && n !== '.');
 }
 

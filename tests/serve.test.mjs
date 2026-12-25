@@ -4,8 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import * as tar from 'tar';
-import { fixtureDir, fixtureFile, publish, rawGet, startApp, tmp } from './_helpers.mjs';
+import { assertNoOwner, fixtureDir, fixtureFile, openUnder, publish, rawGet, startApp, tmp } from './_helpers.mjs';
+import { waitFor } from './_apps.mjs';
+import { Store } from '../src/store.js';
 
 const SITE = { 'index.html': '<h1>home</h1>', 'app.js': 'console.log(1)', 'docs/index.html': 'docs', 'docs/guide.txt': 'guide', 'empty/': '', '.secret': 'nope', 'sub/.hidden/x.txt': 'nope' };
 
@@ -265,11 +270,93 @@ test('dl/ for a static version is a tar.gz of the site named <id>-v<n>.tar.gz th
   const res = await fetch(`${app.base}/dl/${art.id}/1`);
   assert.match(res.headers.get('content-disposition'), new RegExp(`attachment; filename="${art.id}-v1.tar.gz"`));
   const out = path.join(await tmp(t), 'dl.tgz');
-  await fsp.writeFile(out, Buffer.from(await res.arrayBuffer()));
+  const bytes = Buffer.from(await res.arrayBuffer());
+  await assertNoOwner(bytes);
+  await fsp.writeFile(out, bytes);
   const unpack = await tmp(t);
   await tar.x({ file: out, cwd: unpack });
   assert.equal(await fsp.readFile(path.join(unpack, 'docs/guide.txt'), 'utf8'), 'guide');
   assert.equal(await fsp.readFile(path.join(unpack, 'index.html'), 'utf8'), '<h1>home</h1>');
+});
+
+const contentDir = (app, art) => path.join(app.storeDir, 'artifacts', art.id, 'v/1/content');
+
+/** GET that resolves `{status, complete, bytes}` once the response ends or is cut off. */
+const download = (url) => new Promise((resolve, reject) => {
+  http.get(url, (res) => {
+    let bytes = 0;
+    res.on('data', (d) => { bytes += d.length; });
+    res.on('error', () => {});
+    res.on('close', () => resolve({ status: res.statusCode, complete: res.complete, bytes }));
+  }).on('error', reject);
+});
+
+test('a dl/ client that disconnects stops the pack and releases its files', { skip: process.platform !== 'linux' }, async (t) => {
+  // Random and larger than one read of tar, so the pack still holds the file open when the client leaves.
+  const { app, art } = await staticApp(t, { 'index.html': 'x', 'big.bin': crypto.randomBytes(48 * 1024 * 1024) });
+  const dir = contentDir(app, art);
+  const req = http.get(`${app.base}/dl/${art.id}/1`);
+  const res = await new Promise((resolve, reject) => { req.on('response', resolve).on('error', reject); });
+  res.on('error', () => {});
+  await new Promise((r) => res.once('readable', r));
+  assert.notDeepEqual(await openUnder(dir), [], 'the pack is mid-file');
+  req.destroy();
+  await waitFor(async () => (await openUnder(dir)).length === 0, { what: 'the pack to close its files' });
+});
+
+test('dl/ starts no pack for a client that left before it could', async (t) => {
+  const { app, art } = await staticApp(t);
+  const dir = contentDir(app, art);
+  // tar reads the file system through node:fs/promises' named exports, so the spy has to be synced into them.
+  const lstat = t.mock.method(fsp, 'lstat');
+  syncBuiltinESMExports();
+  t.after(() => { lstat.mock.restore(); syncBuiltinESMExports(); });
+  const packed = () => lstat.mock.calls.filter((c) => String(c.arguments[0]).startsWith(dir)).length;
+  const url = `${app.base}/dl/${art.id}/1`;
+  await (await fetch(url)).arrayBuffer();
+  assert.ok(packed() > 0, 'the spy sees a pack');
+  lstat.mock.resetCalls();
+
+  // Hold the route at its store read until the server has seen the client go.
+  let arrived;
+  let release;
+  const atGate = new Promise((r) => { arrived = r; });
+  const gate = new Promise((r) => { release = r; });
+  const get = Store.prototype.get;
+  t.mock.method(Store.prototype, 'get', async function held(id) {
+    const record = await get.call(this, id);
+    arrived();
+    await gate;
+    return record;
+  });
+  const gone = new Promise((r) => { app.server.once('request', (_req, res) => res.once('close', r)); });
+  const req = http.get(url);
+  req.on('error', () => {});
+  await atGate;
+  req.destroy();
+  await gone;
+  release();
+  // A pack makes its first lstat in ticks and microtasks, all of which run before this.
+  await new Promise(setImmediate);
+  assert.equal(packed(), 0);
+});
+
+test('a dl/ pack that fails after the headers cuts the response off instead of ending it', { skip: process.getuid?.() === 0 }, async (t) => {
+  const { app, art } = await staticApp(t, { 'a.bin': crypto.randomBytes(4 * 1024 * 1024), 'index.html': 'x', 'z.txt': 'locked' });
+  await fsp.chmod(path.join(contentDir(app, art), 'z.txt'), 0o000);
+  const errors = t.mock.method(console, 'error', () => {});
+  const res = await download(`${app.base}/dl/${art.id}/1`);
+  assert.equal(res.status, 200);
+  assert.ok(res.bytes > 0);
+  assert.equal(res.complete, false);
+  assert.ok(errors.mock.callCount() > 0, 'the failure is logged');
+});
+
+test('dl/ of a version whose content is gone fails instead of sending an empty archive', async (t) => {
+  const { app, art } = await staticApp(t);
+  await fsp.rm(contentDir(app, art), { recursive: true });
+  t.mock.method(console, 'error', () => {});
+  await assert.rejects(fetch(`${app.base}/dl/${art.id}/1`).then((r) => r.arrayBuffer()));
 });
 
 test('dl/ pinned to an older version serves that version', async (t) => {

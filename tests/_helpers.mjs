@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -39,6 +40,22 @@ export async function fixtureFile(t, name, content) {
   return file;
 }
 
+/** The open file descriptors of this process that point at or under `root` (Linux). */
+export async function openUnder(root) {
+  const real = await fsp.realpath(root);
+  const fds = await fsp.readdir('/proc/self/fd');
+  const targets = await Promise.all(fds.map((fd) => fsp.readlink(`/proc/self/fd/${fd}`).catch(() => '')));
+  return targets.filter((p) => p === real || p.startsWith(`${real}/`));
+}
+
+/** Asserts that no entry of the .tar.gz bytes records an owner. A plain pack by root records uid and gid 0, so unset is not "falsy". */
+export async function assertNoOwner(bytes) {
+  const owners = [];
+  await tar.list({ input: bytes, strict: true, onEntry: (e) => owners.push([e.uid, e.gid, e.uname || undefined, e.gname || undefined]) });
+  assert.ok(owners.length > 0, 'the archive has entries');
+  for (const owner of owners) assert.deepEqual(owner, [undefined, undefined, undefined, undefined]);
+}
+
 /** A .tar.gz of `dir`'s contents (or of `dir` itself under its own name with `wrap`). */
 export async function packDir(t, dir, { name = 'a.tgz', wrap = false } = {}) {
   const out = path.join(await tmp(t), name);
@@ -65,7 +82,7 @@ function header({ name, type = '0', linkname = '', size = 0, mode = 0o644 }) {
   return h;
 }
 
-/** A raw .tar.gz with arbitrary entries: [{name, type: '0' file | '5' dir | '2' symlink | '1' hardlink | '3' chardev, linkname, data}]. */
+/** A raw .tar.gz with arbitrary entries: [{name, type: '0' file | '5' dir | '2' symlink | '1' hardlink | '3' chardev | '6' FIFO, linkname, data}]. */
 export async function rawTarball(t, entries, name = 'raw.tgz') {
   const parts = [];
   for (const e of entries) {

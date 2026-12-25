@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
@@ -22,27 +21,26 @@ export function entrySegments(name) {
 async function listTarball(file, limits) {
   const entries = []; // {segs, dir}
   let bytes = 0;
-  const parser = new tar.Parser({
-    strict: true,
-    onReadEntry(entry) {
-      entry.resume(); // a bare Parser leaves the entry paused
-      const fail = (code, msg) => parser.abort(new Refusal(code, msg));
-      const segs = entrySegments(entry.path);
-      if (!SAFE_TYPES.has(entry.type)) return fail('UNSAFE_ENTRY', `archive entry ${entry.path} is a ${entry.type}`);
-      if (!segs) return fail('UNSAFE_ENTRY', `archive entry ${entry.path} has an unsafe path`);
-      if (segs.length === 0) return;
-      bytes += entry.size ?? 0;
-      entries.push({ segs, dir: entry.type === 'Directory' });
-      if (bytes > limits.maxBytes || entries.length > limits.maxFiles) fail('TOO_LARGE', 'archive exceeds the size or file-count cap');
-    },
-  });
-  const source = fs.createReadStream(file);
-  await new Promise((resolve, reject) => {
-    parser.on('error', (e) => { source.destroy(); reject(e instanceof Refusal ? e : new Refusal('BAD_ARCHIVE', `not a readable tar.gz: ${e.message}`)); });
-    parser.on('end', resolve);
-    source.on('error', reject);
-    source.pipe(parser);
-  });
+  try {
+    await tar.list({
+      file,
+      strict: true,
+      // A throw here stops the listing: the rest of the archive is neither read nor decompressed.
+      onEntry(entry) {
+        const segs = entrySegments(entry.path);
+        if (!SAFE_TYPES.has(entry.type)) throw new Refusal('UNSAFE_ENTRY', `archive entry ${entry.path} is a ${entry.type}`);
+        if (!segs) throw new Refusal('UNSAFE_ENTRY', `archive entry ${entry.path} has an unsafe path`);
+        if (segs.length === 0) return;
+        bytes += entry.size ?? 0;
+        entries.push({ segs, dir: entry.type === 'Directory' });
+        if (bytes > limits.maxBytes || entries.length > limits.maxFiles) throw new Refusal('TOO_LARGE', 'archive exceeds the size or file-count cap');
+      },
+    });
+  } catch (e) {
+    // A filesystem error (it names a syscall) is not the archive's fault.
+    if (e instanceof Refusal || e.syscall) throw e;
+    throw new Refusal('BAD_ARCHIVE', `not a readable tar.gz: ${e.message}`);
+  }
 
   // Names at depth `d` under the first `d` segments; an entry is a directory when it is one or has children.
   const level = (depth) => {

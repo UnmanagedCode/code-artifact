@@ -4,12 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import * as tar from 'tar';
 import { execFileSync } from 'node:child_process';
 import { inspectSource } from '../src/source.js';
 import { resolveKind } from '../src/kinds.js';
 import { stageContent } from '../src/ingest.js';
-import { fixtureDir, fixtureFile, packDir, rawTarball, tmp, writeTree } from './_helpers.mjs';
+import { assertNoOwner, fixtureDir, fixtureFile, openUnder, packDir, publish, rawTarball, startApp, tmp } from './_helpers.mjs';
 
 const refusal = (code) => (e) => e.code === code;
 
@@ -110,11 +112,12 @@ test('a static tarball with several root entries keeps its layout', async (t) =>
   assert.deepEqual(await listTree(path.join(staging, 'content')), ['dist', 'dist/x.txt', 'index.html']);
 });
 
-test('tar entries with .., an absolute path, a symlink or a hardlink are UNSAFE_ENTRY', async (t) => {
+test('tar entries with .., an absolute path, a link, a device or a FIFO are UNSAFE_ENTRY', async (t) => {
   const outside = await tmp(t);
   for (const entry of [
     { name: '../escape.txt', data: 'x' }, { name: '/tmp/ca-escape.txt', data: 'x' },
     { name: 'ln', type: '2', linkname: outside }, { name: 'hl', type: '1', linkname: 'index.html' },
+    { name: 'dev', type: '3' }, { name: 'fifo', type: '6' },
   ]) {
     const file = await rawTarball(t, [{ name: 'index.html', data: 'x' }, entry]);
     await assert.rejects(stage(t, file, 'static'), refusal('UNSAFE_ENTRY'), entry.name);
@@ -128,4 +131,135 @@ test('a static source with a root v/<number> directory is RESERVED_PATH; v/<name
   await stage(t, ok);
   const tgz = await packDir(t, bad);
   await assert.rejects(stage(t, tgz), refusal('RESERVED_PATH'));
+});
+
+/** A copy of the .tar.gz `file` with `change` applied to the tar bytes. */
+async function rewriteTar(t, file, change) {
+  const out = path.join(await tmp(t), 'changed.tgz');
+  await fsp.writeFile(out, zlib.gzipSync(change(zlib.gunzipSync(await fsp.readFile(file)))));
+  return out;
+}
+
+// Two one-block files: header, data, header, data, end blocks.
+const twoFiles = (t) => rawTarball(t, [{ name: 'index.html', data: 'x' }, { name: 'b.txt', data: 'y'.repeat(600) }]);
+
+/** A truncated gzip stream, a tar cut inside a body, and a second header that fails its checksum. */
+async function damaged(t) {
+  const good = await twoFiles(t);
+  const cutGzip = path.join(await tmp(t), 'cut.tgz');
+  const bytes = await fsp.readFile(good);
+  await fsp.writeFile(cutGzip, bytes.subarray(0, bytes.length - 20));
+  return {
+    'cut gzip': cutGzip,
+    'cut tar': await rewriteTar(t, good, (b) => b.subarray(0, 1024 + 512 + 100)),
+    'bad checksum': await rewriteTar(t, good, (b) => { b[1024] ^= 1; return b; }),
+  };
+}
+
+test('the listing alone, and the ingest, refuse a truncated or damaged tarball as BAD_ARCHIVE', async (t) => {
+  for (const [what, file] of Object.entries(await damaged(t))) {
+    await assert.rejects(inspectSource(file, 'static'), refusal('BAD_ARCHIVE'), `listing: ${what}`);
+    await assert.rejects(stage(t, file, 'static'), refusal('BAD_ARCHIVE'), what);
+  }
+});
+
+// `stageContent` alone: the extraction's own refusals, with no listing in front of it.
+const extractOnly = async (t, file) => {
+  const staging = await tmp(t, 'ca-stage-');
+  await stageContent({ path: file, type: 'tar', strip: 0, name: 'a.tgz' }, 'static', staging);
+  return path.join(staging, 'content');
+};
+
+test('extraction alone creates no symlink or hardlink, and refuses a damaged archive', async (t) => {
+  const outside = await tmp(t);
+  const links = await rawTarball(t, [
+    { name: 'index.html', data: 'x' }, { name: 'ln', type: '2', linkname: outside }, { name: 'hl', type: '1', linkname: 'index.html' },
+  ]);
+  assert.deepEqual(await listTree(await extractOnly(t, links)), ['index.html']);
+  for (const [what, file] of Object.entries(await damaged(t))) {
+    await assert.rejects(extractOnly(t, file), refusal('BAD_ARCHIVE'), what);
+  }
+});
+
+test('a tarball past the file or byte cap is TOO_LARGE', async (t) => {
+  const file = await rawTarball(t, [{ name: 'index.html', data: 'x' }, { name: 'a.txt', data: 'yy' }, { name: 'b.txt', data: 'zz' }]);
+  await assert.rejects(stage(t, file, 'static', { maxBytes: 1e9, maxFiles: 2, maxMarkdownBytes: 1e6 }), refusal('TOO_LARGE'));
+  await assert.rejects(stage(t, file, 'static', { maxBytes: 4, maxFiles: 100, maxMarkdownBytes: 1e6 }), refusal('TOO_LARGE'));
+});
+
+test('a tarball past the byte cap is refused without reading the rest of it, and is closed', { skip: process.platform !== 'linux' }, async (t) => {
+  // 32 MiB that compresses about 100:1, under tar's ratio limit, with the second half of the file cut off:
+  // a listing that reached the cut would answer BAD_ARCHIVE.
+  const data = Buffer.alloc(32 * 1024 * 1024, crypto.randomBytes(4096));
+  const file = await rawTarball(t, [{ name: 'big.bin', data }]);
+  const size = Math.floor((await fsp.stat(file)).size / 2);
+  await fsp.truncate(file, size);
+  await assert.rejects(inspectSource(file, 'static'), refusal('BAD_ARCHIVE'), 'the cut is detected when the listing gets there');
+
+  const handle = await fsp.open(file);
+  const proto = Object.getPrototypeOf(handle);
+  await handle.close();
+  const read = t.mock.method(proto, 'read');
+  await assert.rejects(inspectSource(file, 'static', { maxBytes: 1024, maxFiles: 100 }), refusal('TOO_LARGE'));
+  const asked = read.mock.calls.reduce((sum, c) => sum + c.arguments[2], 0);
+  assert.ok(asked > 0 && asked < size, `asked for ${asked} of ${size} bytes`);
+  assert.deepEqual(await openUnder(path.dirname(file)), []);
+});
+
+test('an unreadable tarball fails with the filesystem error, not BAD_ARCHIVE', { skip: process.getuid?.() === 0 }, async (t) => {
+  const file = await twoFiles(t);
+  await fsp.chmod(file, 0o000);
+  await assert.rejects(inspectSource(file, 'static'), { code: 'EACCES' });
+});
+
+test('a packed download is gzip and records no owner', async (t) => {
+  const { staging } = await stage(t, await fixtureDir(t, { 'a.txt': 'x' }, 'pkg'));
+  const bytes = await fsp.readFile(path.join(staging, 'content/pkg.tar.gz'));
+  assert.deepEqual([...bytes.subarray(0, 2)], [0x1f, 0x8b]);
+  await assertNoOwner(bytes);
+});
+
+const stagingLeftovers = (app) => fsp.readdir(path.join(app.storeDir, '.staging'));
+
+test('a refused or failed ingest leaves no artifact and nothing staged', async (t) => {
+  const app = await startApp(t, { limits: { maxBytes: 4096, maxFiles: 100, maxMarkdownBytes: 100 } });
+  const cases = {
+    UNSAFE_ENTRY: await rawTarball(t, [{ name: 'index.html', data: 'x' }, { name: 'ln', type: '2', linkname: '/' }]),
+    BAD_ARCHIVE: (await damaged(t))['cut tar'],
+    TOO_LARGE: await rawTarball(t, [{ name: 'index.html', data: 'x'.repeat(5000) }]),
+  };
+  // Lists cleanly and then fails part-way through the extraction: a file where a non-empty directory is.
+  const clash = await rawTarball(t, [{ name: 'index.html', data: 'x' }, { name: 'd/f', data: 'y' }, { name: 'd', data: 'z' }]);
+  for (const [code, file] of [...Object.entries(cases), ['BAD_ARCHIVE', clash]]) {
+    const { data } = await app.mcp('publish_artifact', { path: file, title: 'x', kind: 'static' });
+    assert.equal(data.code, code, `${file}: ${data.error}`);
+  }
+  assert.deepEqual(await stagingLeftovers(app), []);
+  assert.deepEqual((await app.get('/api/artifacts')).data.artifacts, []);
+});
+
+test('a directory download that cannot be packed leaves nothing staged', { skip: process.getuid?.() === 0 }, async (t) => {
+  const app = await startApp(t);
+  const dir = await fixtureDir(t, { 'a.txt': 'x', 'locked.txt': 'y' });
+  await fsp.chmod(path.join(dir, 'locked.txt'), 0o000);
+  t.mock.method(console, 'error', () => {});
+  const { data } = await app.mcp('publish_artifact', { path: dir, title: 'x' });
+  assert.equal(data.code, 'INTERNAL');
+  assert.deepEqual(await stagingLeftovers(app), []);
+});
+
+test('a directory that vanishes before it is packed fails the publish and leaves nothing staged', async (t) => {
+  const app = await startApp(t);
+  const dir = await fixtureDir(t, { 'a.txt': 'x' });
+  const mkdir = fsp.mkdir;
+  // Ingest makes content/ after it has walked the source and before it packs it.
+  t.mock.method(fsp, 'mkdir', async (target, options) => {
+    if (path.basename(String(target)) === 'content') await fsp.rm(dir, { recursive: true });
+    return mkdir(target, options);
+  });
+  t.mock.method(console, 'error', () => {});
+  const { data } = await app.mcp('publish_artifact', { path: dir, title: 'x' });
+  assert.equal(data.code, 'INTERNAL');
+  assert.deepEqual(await stagingLeftovers(app), []);
+  assert.deepEqual((await app.get('/api/artifacts')).data.artifacts, []);
 });

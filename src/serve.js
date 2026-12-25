@@ -1,7 +1,7 @@
 import express from 'express';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { pipeline } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import * as tar from 'tar';
 import { ID_RE } from './links.js';
@@ -236,7 +236,10 @@ export function contentRouter(getStore, apps) {
     if (record.kind === 'static' || record.kind === 'app') {
       res.attachment(`${id}-v${version.n}.tar.gz`);
       res.type('application/gzip');
-      const pack = tar.c({ gzip: true, portable: true, cwd: content }, ['.']);
+      // A client that already left has had its 'close': a pack started now would keep its files open.
+      if (res.destroyed) return;
+      // strict: a path that cannot be packed fails the download instead of being left out of it.
+      const pack = Readable.fromWeb(tar.c({ gzip: true, portable: true, strict: true, cwd: content }, ['.']));
       pack.on('error', (e) => { console.error('code-artifact: pack failed:', e); res.destroy(e); });
       res.on('close', () => pack.destroy());
       return pack.pipe(res);
