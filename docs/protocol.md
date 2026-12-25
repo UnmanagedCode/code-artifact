@@ -4,7 +4,7 @@ Interface contracts. Everything is relative to the plugin root; cc mounts it at 
 
 ## Manifest
 
-`conductor.plugin.json`: `id` `code-artifact`, `pluginApi` 1, backend `npm start` (health `/api/health`, ready when stdout matches `listening`), frontend `/` labelled "Artifact" in the Apps-menu category "Review & knowledge" with icon `cloud-upload`, `menuItems` (one project-scope item, "Show artifacts", at `/`), MCP endpoint `/api/mcp`.
+`conductor.plugin.json`: `id` `code-artifact`, `pluginApi` 1, backend `npm start` (health `/api/health`, ready when stdout matches `listening`), frontend `/` labelled "Artifact" in the Apps-menu category "Review & knowledge" with icon `cloud-upload`, `menuItems` (one project-scope item, "Show artifacts", at `/`), MCP endpoint `/api/mcp`, and a `conventions` entry `show-artifact` (scope `conductor`, `conventions/show-artifact.md`).
 
 ## UI query
 
@@ -19,15 +19,15 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 
 ## MCP wire contract
 
-- cc POSTs `{tool, arguments, caller:{sessionId, project}, format}` to `/api/mcp`. `format` is `"json"` or `"text"`; an absent `format` is text (a cc that predates typed tools never sends one).
+- cc POSTs `{tool, arguments, caller:{sessionId, project}, format, widgetVersion?}` to `/api/mcp`. `format` is `"json"` or `"text"`; an absent `format` is text (a cc that predates typed tools never sends one). `widgetVersion` says cc can show a chat widget for this call (a text call from a known session). The body limit is `MCP_BODY_LIMIT` (`src/limits.js`).
 - A well-formed call answers `200` with one of:
   - json success: `{structured}`, shaped by the tool's `outputSchema` in the manifest;
-  - text success: `{text}`, one prose string (no `meta`);
+  - text success: `{text}`, one prose string (no `meta`); `show_artifact` adds `widget` (below);
   - a refusal, identical in both formats: `{error, code, details?}`; `error` is the bare message, with no `<CODE>: ` prefix.
 - An unknown tool is `TOOL_UNKNOWN`; an unexpected failure is `INTERNAL` with the message `internal error` (the cause is logged, never echoed).
 - A malformed envelope (no string `tool`) or a `format` other than `"text"` / `"json"` answers `400`.
 - `caller.project` is `.conduct` for a conductor session; a dot-leading project name is treated as no project.
-- The schemas are in the manifest and stay inside cc's validator subset. `ops.js` repeats the checks and refuses unknown keys with `INVALID_ARGUMENT`.
+- The schemas are in the manifest and stay inside cc's validator subset. The handlers (`ops.js`, `show.js`) repeat the checks and refuse unknown keys with `INVALID_ARGUMENT`.
 
 ### Tools
 
@@ -38,10 +38,13 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 | `list_artifacts` | project, kind | `{artifacts:[record]}`, newest latest version first; each `record` is the `get_artifact` shape, every version included (the same body as REST `GET api/artifacts`) | A header, then one line per artifact showing its latest version only; the header points at `get_artifact` for the rest. `No artifacts.` when empty |
 | `get_artifact` | **artifact** | the stored record plus `link` and a `versionLink` per version; an app record adds `app:{status, version, error, since}` | A lead sentence, `link`, (app) the `app.status` line, then one line per version, oldest first |
 | `delete_artifact` | **artifact**, version | `{deleted:"artifact", id}` or `{deleted:"version", id, version, latest}` | One sentence naming the artifact (and the version and the new latest) |
+| `show_artifact` | **html**, **title**, fit, width, height | none: no `outputSchema`, so cc never calls it in json | A sentence saying the page is shown, plus `widget` |
 
 - `kind` is one of `KINDS` (`src/kinds.js`). The tool set has no process lifecycle: Start, Stop and logs are REST only.
 - `project` matches `^[a-zA-Z0-9._-]+$` (at most 100 characters); `artifact` matches `ID_RE` (`src/links.js`).
 - `update_artifact` refuses a `project` key with `PROJECT_FIXED`.
+- `show_artifact` answers `{text, widget:{version:1, path:"/widget/show", title, fit, height, width?}}`, the reply field of cc's chat widgets; `width` is left out for `fit:"stretch"`. Limits, enum and defaults are in `src/show.js`. Without `widgetVersion` it refuses `WIDGETS_UNSUPPORTED`, before checking the arguments.
+- **Permanent:** every chat that showed a page keeps naming `widget/show` and passing `arguments.html`. Neither is ever renamed.
 
 ## Refusal codes
 
@@ -70,6 +73,7 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 | `CC_UNREACHABLE` | 502 | cc could not answer the project check |
 | `STORE_UNCONFIGURED` | 503 | `CONDUCTOR_PLUGIN_DATA_DIR` is unset, empty or not an absolute path |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | REST only: a mutating request without a JSON content type |
+| `WIDGETS_UNSUPPORTED` | 501 | MCP only: `show_artifact` on a call that offers no `widgetVersion` |
 | `TOOL_UNKNOWN` | 404 | MCP only: no such tool |
 | `INTERNAL` | 500 | MCP only: an unexpected failure, logged; the message is `internal error` |
 
@@ -113,6 +117,8 @@ Every non-GET/HEAD/OPTIONS request needs `Content-Type: application/json` (else 
 | `* app/:id/…` | Reverse-proxied to the running app (below); an app that is not running is `503`, an id that is unknown or not an app is `404`, both plain text with the plugin CSP |
 | `GET dl/:id/:n` | `Content-Disposition: attachment`: the stored file (`Content-Type` from its extension), or a `<id>-v<n>.tar.gz` of a static site's or an app's published tree; a sandboxing CSP (`DL_CSP` in `src/serve.js`: `sandbox; default-src 'none'; …`, no script source) in place of the plugin CSP; `nosniff` |
 | `GET _page/page.css`, `_page/fallback.css`, `_page/theme-init.js`, `_page/nav.js`, `_page/app-page.js`, `_page/relay.js`, `_page/update-check.js` | Assets of the server-rendered pages |
+| `GET widget/show` | The chat widget page of `show_artifact`: constant, needs no store, ignores the query string; loads cc's `pluginBridge.js` and `_page/show.js`, which draws `arguments.html` from `ccBridge.onToolCall` and from nowhere else; `Cache-Control: no-cache`; `Content-Security-Policy: frame-ancestors 'self'` |
+| `GET _page/show.js` | The script of the widget page |
 | `GET _page/report.js` | The `ccArtifact.report()` helper for artifact pages (see **Artifact reports**) |
 
 Per kind at the version root: `markdown` and `download` answer a page with the same header bar as the static wrapper (relative **Artifacts** link, title, badge and, on markdown, the Download link; the `download` page's bar has no Download link, its landing card does), followed by the `role="status"` region (any deeper subpath is 404; an image download's page embeds `<img src="…dl/<id>/<n>">`, relative, the page's concrete version); `static` answers a plugin-rendered wrapper page (the shared page shell: bridge, theme, `nav.js`; a header bar with a relative **Artifacts** link to `?project=<name>`, title, `v<n>` latest or pinned and the Download link; and a same-origin iframe, not sandboxed) at any safe subpath, whose iframe `src` is the relative URL `raw/<id>/<n>/<subpath>` (the current latest `n` for a latest URL; a query string is forwarded). The raw route serves the files: `index.html` for a directory URL, a relative `301` for a directory without a trailing slash, never a listing, never a dotfile. A path segment that is empty, `.`/`..`, dot-led, or holds `/`, `\` or NUL after decoding is 404, as is anything whose real path leaves the version's `content/`.
@@ -181,8 +187,8 @@ The JSON is not re-serialized (large numbers keep their digits). Backticks only 
 
 ## Headers
 
-- Every response carries `X-Content-Type-Options: nosniff` and the plugin CSP (`securityHeaders` in `src/webui.js`), the 404, 503 and 415 included.
-- **Raw site responses (`raw/…`) and app responses (`app/…`) carry no plugin CSP** (raw HTML does carry the injected helper tag; app responses are never rewritten): a site runs as authored, and an app carries only the policy it sends itself. **Download responses (`dl/…`) replace it with `DL_CSP`**, so an attachment a browser renders top-level (an SVG) gets an opaque origin and no script; its 404s keep the plugin CSP. The wrapper and every other page keep it, including `frame-src 'self'` for the wrapper's iframe.
+- Every response carries `X-Content-Type-Options: nosniff`. The plugin CSP (`securityHeaders` in `src/webui.js`) is on every response but those below, the 404, 503 and 415 included.
+- **Raw site responses (`raw/…`) and app responses (`app/…`) carry no plugin CSP** (raw HTML does carry the injected helper tag; app responses are never rewritten): a site runs as authored, and an app carries only the policy it sends itself. **Download responses (`dl/…`) replace it with `DL_CSP`**, so an attachment a browser renders top-level (an SVG) gets an opaque origin and no script; its 404s keep the plugin CSP. **The widget page (`widget/show`) replaces it with `SHOW_CSP`** (`src/serve.js`: `frame-ancestors 'self'` only), which the agent's HTML inherits. The wrapper and every other page keep it, including `frame-src 'self'` for the wrapper's iframe.
 - Embedding: `frame-ancestors 'self'`.
 
 ## Deep links

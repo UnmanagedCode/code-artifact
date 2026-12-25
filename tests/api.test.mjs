@@ -159,3 +159,8 @@ test('api/apps answers 503 STORE_UNCONFIGURED without a store', async (t) => {
   assert.equal(res.status, 503);
   assert.equal(res.data.code, 'STORE_UNCONFIGURED');
 });
+
+test('only /mcp takes a large body: another JSON route answers 413 past express\'s 100 KB default', async (t) => {
+  const app = await startApp(t);
+  assert.equal((await app.post('/api/prune', { pad: 'x'.repeat(200 * 1024) })).status, 413);
+});

@@ -99,7 +99,7 @@ test('raw: a symlink planted in the store after ingest is 404, to a file or a di
   for (const p of ['leak.txt', 'leakdir/secret.txt', 'leakdir/', 'inner.js']) assert.equal((await app.get(`/raw/${art.id}/1/${p}`)).status, 404, p);
 });
 
-test('raw responses carry no plugin CSP but keep nosniff; the wrapper, other pages and the API keep the CSP', async (t) => {
+test('raw responses carry no plugin CSP but keep nosniff; the static wrapper, the markdown page, the API and a raw 404 keep the CSP', async (t) => {
   const { app, art } = await staticApp(t);
   const site = await app.get(`/raw/${art.id}/1/`);
   assert.equal(site.headers.get('content-security-policy'), null);

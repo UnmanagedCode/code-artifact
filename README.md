@@ -6,6 +6,7 @@ A code-conductor (cc) plugin that lets agents publish versioned, immutable artif
 
 - Agents publish artifacts of the kinds in `KINDS` (`src/kinds.js`): markdown documents, static sites, downloadable files (an image previews inline) and dynamic apps (a directory with an `artifact.json` that code-artifact runs on demand, with Start, Stop and logs in the UI).
 - Artifacts are versioned and immutable: a published version is never edited in place.
+- Agents can also show a throwaway HTML page in the chat with `show_artifact`; it is stored nowhere.
 - Publishing returns a deep link, `http://cc.internal/#plugin/code-artifact/...`, that opens the artifact in the cc web UI.
 - A static or app page can send JSON back to the session that published it with `ccArtifact.report(data)`, while it is open in cc.
 - The plugin's page lists artifacts by project, shows their versions and the publishing session, and bulk-deletes old versions.

@@ -160,3 +160,16 @@ ${updateScript(prefix)}</body>
 </html>
 `;
 }
+
+/** The widget page of show_artifact: constant, with no page chrome. assets/show.js draws the call into it. */
+export const showPage = ({ prefix }) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="${prefix}../../pluginBridge.js"></script>
+<title>Throwaway artifact</title>
+<style>:root { color-scheme: light; } :root.dark { color-scheme: dark; } html, body { height: 100%; margin: 0; } iframe { display: block; width: 100%; height: 100%; border: 0; }</style>
+</head>
+<body><script src="${prefix}_page/show.js"></script></body>
+</html>
+`;

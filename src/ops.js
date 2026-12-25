@@ -6,41 +6,13 @@ import { stageContent } from './ingest.js';
 import { LIMITS } from './limits.js';
 import { ID_RE, deepLink } from './links.js';
 import { readTail } from './appLog.js';
+import { bad, checkKeys, int, str } from './args.js';
 
 /** Upper bound for `olderThanDays` (about 270 years), so the cutoff is always a valid date. */
 const MAX_PRUNE_DAYS = 100_000;
 const DEFAULT_LOG_BYTES = 64 * 1024;
 const MAX_LOG_BYTES = 1024 * 1024;
 const PROJECT_RE = /^[a-zA-Z0-9._-]+$/;
-
-const bad = (msg) => new Refusal('INVALID_ARGUMENT', msg);
-
-/** Throws unless `args` is a plain object whose keys are all in `allowed`. */
-function checkKeys(args, allowed) {
-  if (args === null || typeof args !== 'object' || Array.isArray(args)) throw bad('arguments must be an object');
-  for (const k of Object.keys(args)) if (!allowed.includes(k)) throw bad(`unknown argument ${k}`);
-}
-
-function str(args, key, { max, pattern, required = false } = {}) {
-  const v = args[key];
-  if (v === undefined) {
-    if (required) throw bad(`${key} is required`);
-    return undefined;
-  }
-  if (typeof v !== 'string' || v.length < 1 || v.length > max) throw bad(`${key} must be a string of 1-${max} characters`);
-  if (pattern && !pattern.test(v)) throw bad(`${key} has an invalid format`);
-  return v;
-}
-
-function int(args, key, { min = 1, required = false } = {}) {
-  const v = args[key];
-  if (v === undefined) {
-    if (required) throw bad(`${key} is required`);
-    return undefined;
-  }
-  if (!Number.isInteger(v) || v < min) throw bad(`${key} must be an integer >= ${min}`);
-  return v;
-}
 
 function kindArg(args) {
   const v = args.kind;

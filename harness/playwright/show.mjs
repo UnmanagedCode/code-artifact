@@ -1,0 +1,263 @@
+// Real-browser check of show_artifact: a host page standing in for cc frames the widget page through a proxy that mounts a
+// sandboxed backend at plugins/code-artifact/, serves a stub /pluginBridge.js and hands the page a real call's arguments.
+// A second port plays the CDN, so nothing leaves loopback.
+// Run: node harness/playwright/show.mjs   (export CC_PROJECTS_ROOT outside cc)
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BROWSER } from './resolve.mjs';
+
+const { bootServer, withPage } = await import(BROWSER);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+const outDir = path.join(HERE, 'out');
+mkdirSync(outDir, { recursive: true });
+const MOUNT = '/plugins/code-artifact';
+
+// The same sandbox as seed.mjs: an empty PROJECTS_ROOT keeps the boot migration off the real store.
+const boot = () => bootServer({
+  cwd: ROOT, entry: 'server.js',
+  sandbox: { dirs: { CONDUCTOR_PLUGIN_DATA_DIR: 'store' }, env: { CONDUCTOR_URL: '', PROJECTS_ROOT: '' } },
+});
+
+const listen = async (server) => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return `http://127.0.0.1:${server.address().port}`;
+};
+
+const CDN_FILES = {
+  '/lib.js': ['text/javascript', 'window.libLoaded = true;'],
+  '/defer.js': ['text/javascript', "window.log.push('defer');"],
+  '/module.js': ['text/javascript', "window.log.push('module');"],
+  '/style.css': ['text/css', '#styled { border-top: 7px solid rgb(200, 0, 0); }'],
+};
+const cdn = http.createServer((req, res) => {
+  if (req.url === '/hang.js') return; // never answers
+  const file = CDN_FILES[req.url];
+  res.writeHead(file ? 200 : 404, { 'content-type': file?.[0] ?? 'text/plain', 'access-control-allow-origin': '*' });
+  res.end(file?.[1] ?? '');
+});
+
+// The parts of cc's bridge the widget page relies on: the theme mirror, `ready`, and `onToolCall` for messages from the parent.
+const BRIDGE = `(function () {
+  var host = window.parent.document.documentElement, root = document.documentElement, call = null, subscribers = [];
+  var sync = function () { root.classList.toggle('dark', host.classList.contains('dark')); };
+  sync();
+  new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['class'] });
+  window.ccBridge = { onToolCall: function (fn) { subscribers.push(fn); if (call) fn(call); } };
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin || ev.source !== window.parent || ev.data.type !== 'toolCall') return;
+    call = ev.data;
+    subscribers.forEach(function (fn) { fn(call); });
+  });
+  document.addEventListener('DOMContentLoaded', function () { window.parent.postMessage({ cc: 1, type: 'ready' }, window.location.origin); });
+})();`;
+
+// The chat: it keeps the call (`widget`, `args`) and posts it to the page on `ready`, as cc does live and after a reload.
+const hostPage = ({ widget, args }) => `<!doctype html>
+<html class="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>host</title>
+<style>:root { color-scheme: light; } :root.dark { color-scheme: dark; } body { margin: 0; padding: 8px; font-family: sans-serif; } p { margin: 0 0 4px; font-size: 13px; }
+iframe { display: block; width: 100%; border: 1px solid gray; }</style>
+</head>
+<body>
+<p id="caption"></p>
+<iframe id="widget"></iframe>
+<script>
+if (sessionStorage.dark) document.documentElement.className = 'dark';
+const call = ${JSON.stringify({ widget, args }).replace(/</g, '\\u003c')};
+const frame = document.getElementById('widget');
+caption.textContent = call.widget.title;
+frame.style.height = call.widget.height + 'px';
+window.postCall = () => frame.contentWindow.postMessage({ cc: 1, type: 'toolCall', toolUseId: 't1', tool: 'show_artifact', arguments: call.args, result: '', replies: [] }, location.origin);
+window.addEventListener('message', (e) => { if (e.source === frame.contentWindow && e.data.type === 'ready') postCall(); });
+frame.src = '${MOUNT}' + call.widget.path;
+</script>
+</body>
+</html>`;
+
+let backend = await boot();
+let current = null;
+const host = http.createServer((req, res) => {
+  if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(hostPage(current)); }
+  if (req.url === '/favicon.ico') { res.writeHead(204); return res.end(); }
+  if (req.url === '/pluginBridge.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(BRIDGE); }
+  if (!req.url.startsWith(`${MOUNT}/`)) { res.writeHead(404); return res.end(); }
+  const upstream = http.request(backend.url + req.url.slice(MOUNT.length), { method: req.method, headers: req.headers }, (up) => {
+    res.writeHead(up.statusCode, up.headers);
+    up.pipe(res);
+  });
+  upstream.on('error', () => { res.writeHead(502); res.end(); });
+  req.pipe(upstream);
+});
+
+const cdnUrl = await listen(cdn);
+const hostUrl = await listen(host);
+
+/** Calls show_artifact through the mount and makes the host page show the result. */
+async function show(args) {
+  const res = await fetch(`${hostUrl}${MOUNT}/api/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool: 'show_artifact', arguments: args, caller: { sessionId: 's', project: 'demo' }, format: 'text', widgetVersion: 1 }),
+  });
+  const body = await res.json();
+  assert.ok(body.widget, JSON.stringify(body));
+  current = { widget: body.widget, args };
+}
+
+const COMPLETE = `<!DOCTYPE html>
+<html class="own" lang="nl">
+<head>
+<script>window.log = ['head']; document.addEventListener('DOMContentLoaded', () => log.push('DOMContentLoaded')); addEventListener('load', () => log.push('load'));</script>
+<script src="${cdnUrl}/lib.js"></script>
+<script>log.push(window.libLoaded ? 'after-library' : 'library-missing');</script>
+<script defer src="${cdnUrl}/defer.js"></script>
+<script type="module" src="${cdnUrl}/module.js"></script>
+<link rel="stylesheet" href="${cdnUrl}/style.css">
+</head>
+<body>
+<h2 id="styled">Request path</h2>
+<p>A complete document with <a id="go" href="#far">an in-page link</a>, an <a href="https://example.com" target="_blank">external one</a> and a <button>button</button>.</p>
+<svg viewBox="0 0 320 60" width="100%" height="60" fill="none" stroke="currentColor"><rect x="1" y="10" width="90" height="40" rx="6"/><path d="M91 30h130"/><rect x="221" y="10" width="90" height="40" rx="6"/></svg>
+<div style="height: 900px"></div>
+<p id="far">Far down.</p>
+<script>log.push('body-end');</script>
+</body>
+</html>`;
+
+const FRAGMENT = `<h3 id="h">A fragment with no styles of its own</h3>
+<p>Long running text that has to wrap on a narrow phone instead of pushing the page sideways, followed by a list.</p>
+<ul><li>First</li><li>Second</li></ul>
+<script>window.ran = true;</script>`;
+
+const luminance = (rgb) => {
+  const [r, g, b] = rgb.match(/[\d.]+/g).map(Number);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+};
+
+const failures = [];
+const shots = [];
+
+/** Opens the host page and returns `{outer, inner}`: the widget page's frame and the frame the agent's HTML is in. */
+async function open(page) {
+  await page.goto(hostUrl);
+  return frames(page);
+}
+async function frames(page) {
+  const outer = await (await page.waitForSelector('#widget')).contentFrame();
+  const inner = await (await outer.waitForSelector('iframe')).contentFrame();
+  return { outer, inner };
+}
+const setDark = (page, dark) => page.evaluate((d) => {
+  sessionStorage.dark = d ? '1' : '';
+  document.documentElement.classList.toggle('dark', d);
+}, dark);
+
+function watch(page) {
+  page.on('pageerror', (e) => failures.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') failures.push(m.text()); });
+  page.on('request', (r) => { if (!r.url().startsWith(hostUrl) && !r.url().startsWith(cdnUrl) && !r.url().startsWith('about:')) failures.push(`external request: ${r.url()}`); });
+}
+
+try {
+  await withPage(async (page) => {
+    watch(page);
+
+    // 1. A complete document.
+    await show({ html: COMPLETE, title: 'Complete document' });
+    let { inner } = await open(page);
+    await inner.waitForFunction(() => window.log?.includes('load'));
+    assert.deepEqual(await inner.evaluate(() => window.log), ['head', 'after-library', 'body-end', 'defer', 'module', 'DOMContentLoaded', 'load']);
+    assert.equal(await inner.evaluate(() => document.compatMode), 'CSS1Compat');
+    assert.deepEqual(await inner.evaluate(() => [document.documentElement.className, document.documentElement.lang]), ['own', 'nl']);
+    assert.equal(await inner.evaluate(() => getComputedStyle(document.getElementById('styled')).borderTopWidth), '7px', 'the cross-origin stylesheet applies');
+
+    // 3. A normal document: an in-page link scrolls, and history works.
+    await inner.click('#go');
+    await inner.waitForFunction(() => window.scrollY > 0);
+    assert.equal(await inner.locator('#far').textContent(), 'Far down.');
+    assert.equal(await inner.evaluate(() => { history.replaceState(null, '', '#replaced'); return location.hash; }), '#replaced');
+
+    // 2. A fragment.
+    await show({ html: FRAGMENT, title: 'Fragment' });
+    ({ inner } = await open(page));
+    await inner.waitForFunction(() => window.ran);
+    assert.equal(await inner.evaluate(() => document.compatMode), 'CSS1Compat');
+
+    // 4. With no colours set the text follows the host, live.
+    const textColor = () => inner.evaluate(() => getComputedStyle(document.getElementById('h')).color);
+    assert.ok(luminance(await textColor()) < 0.3, 'dark text in light');
+    await inner.evaluate(() => { document.body.dataset.marker = '1'; });
+    await setDark(page, true);
+    await inner.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'dark');
+    assert.ok(luminance(await textColor()) > 0.7, 'light text in dark');
+    assert.equal(await inner.evaluate(() => document.body.dataset.marker), '1', 'no reload on a theme change');
+
+    // 8. The same call again redraws nothing.
+    await page.evaluate(() => window.postCall());
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+    assert.equal(await inner.evaluate(() => document.body.dataset.marker), '1', 'the page was not redrawn');
+    await setDark(page, false);
+    await inner.waitForFunction(() => getComputedStyle(document.documentElement).colorScheme === 'light');
+
+    // A page's own scheme wins.
+    await show({ html: '<style>:root { color-scheme: light; }</style><p id="h">Own scheme</p>', title: 'Own scheme' });
+    await setDark(page, true);
+    ({ inner } = await open(page));
+    await inner.waitForSelector('#h');
+    assert.equal(await inner.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    await setDark(page, false);
+
+    // 6. The chat is the storage: a new backend on an empty store serves the same page.
+    await show({ html: '<p id="kept">Still here</p>', title: 'Durable' });
+    ({ inner } = await open(page));
+    await inner.waitForSelector('#kept');
+    const before = backend.url;
+    await backend.close();
+    backend = await boot();
+    assert.notEqual(backend.url, before);
+    await page.reload();
+    ({ inner } = await frames(page));
+    assert.equal(await inner.locator('#kept').textContent(), 'Still here');
+
+    // 7. A library that never answers.
+    await show({ html: `<p id="before">Before the slow library</p><script src="${cdnUrl}/hang.js"></script><p>After</p>`, title: 'Slow library' });
+    let outer;
+    ({ outer, inner } = await open(page));
+    await inner.locator('#before').waitFor({ state: 'visible' });
+    await outer.waitForFunction(() => performance.getEntriesByType('navigation')[0].loadEventEnd > 0, null, { timeout: 5000 });
+  });
+
+  // 5 and the screenshots: desktop and phone, light and dark.
+  for (const [vname, viewport] of [['desktop', { width: 900, height: 700 }], ['phone', { width: 360, height: 740 }]]) {
+    for (const scheme of ['light', 'dark']) {
+      await withPage(async (page) => {
+        watch(page);
+        await page.addInitScript((s) => { if (window === window.top) sessionStorage.dark = s === 'dark' ? '1' : ''; }, scheme);
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const [name, html] of [['show-document', COMPLETE], ['show-fragment', FRAGMENT]]) {
+          await show({ html, title: name });
+          const { inner } = await open(page);
+          await inner.waitForLoadState('load');
+          await inner.waitForSelector(name === 'show-document' ? '#far' : '#h', { state: 'attached' });
+          if (name === 'show-fragment') {
+            assert.ok(await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `fragment overflows at ${vname}`);
+          }
+          const file = path.join(outDir, `${name}-${vname}-${scheme}.png`);
+          await page.screenshot({ path: file, animations: 'disabled' });
+          shots.push(file);
+        }
+      }, { viewport });
+    }
+  }
+  assert.deepEqual(failures, []);
+  console.log(`show.mjs passed; ${shots.length} screenshots in ${outDir}`);
+} finally {
+  await backend.close();
+  for (const s of [host, cdn]) { s.close(); s.closeAllConnections(); }
+}

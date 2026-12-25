@@ -1,4 +1,4 @@
-// Pins the MCP wire contract: format selection (absent = text, bad value = 400), {structured} / {text} replies, refusals as
+// Pins the MCP wire contract: format selection (absent = text, bad value = 400), {structured} / {text} replies (show_artifact's widget is in show.test.mjs), refusals as
 // {error, code, details?} in every format for every reachable code, and a full publish → update → get → delete round trip.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { handle } from '../src/mcp.js';
 import { deadUrl, fakeCc, fixtureDir, fixtureFile, publish, startApp } from './_helpers.mjs';
 
 
-test('a call with no format is answered as text for every tool', async (t) => {
+test('a call with no format is answered as text for every tool that works on published artifacts', async (t) => {
   const app = await startApp(t);
   const md = await fixtureFile(t, 'a.md', '# one');
   const pub = await publish(app, { path: md, title: 'Doc' });
@@ -26,6 +26,13 @@ test('a call with no format is answered as text for every tool', async (t) => {
     assert.equal(res.status, 200, tool);
     assert.deepEqual(Object.keys(res.data), ['text'], tool);
     assert.equal(typeof res.data.text, 'string', tool);
+  }
+});
+
+test('arguments that are an array, an empty one included, are INVALID_ARGUMENT', async (t) => {
+  const app = await startApp(t);
+  for (const args of [[], ['project']]) {
+    assert.equal((await app.mcp('list_artifacts', args)).data.code, 'INVALID_ARGUMENT', JSON.stringify(args));
   }
 });
 
@@ -97,6 +104,7 @@ const publishThen = (opts, build) => async (t, fx) => {
 };
 
 const CASES = [
+  refuse('WIDGETS_UNSUPPORTED', async () => ({}), { run: (t) => fresh()(t, 'show_artifact', { html: 'x', title: 'y' }) }),
   refuse('INVALID_ARGUMENT', async () => ({}), { run: (t) => fresh()(t, 'list_artifacts', { bogus: 1 }) }),
   refuse('PATH_NOT_ABSOLUTE', async () => ({}), { run: (t) => fresh()(t, 'publish_artifact', { path: 'relative', title: 'x' }) }),
   refuse('PATH_NOT_FOUND', async () => ({}), { run: (t) => fresh()(t, 'publish_artifact', { path: '/nonexistent/zzz', title: 'x' }) }),

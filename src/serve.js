@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import * as tar from 'tar';
 import { ID_RE } from './links.js';
 import { CONTENT, RENDERED } from './ingest.js';
-import { markdownPage, downloadPage, staticPage, appPage } from './pages.js';
+import { SHOW_PATH } from './show.js';
+import { markdownPage, downloadPage, staticPage, appPage, showPage } from './pages.js';
 import { plain, wrap } from './http.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,10 +21,15 @@ const PAGE_ASSETS = {
   'update-check.js': [path.join(ROOT, 'assets'), 'update-check.js'],
   'report.js': [path.join(ROOT, 'assets'), 'report.js'],
   'relay.js': [path.join(ROOT, 'assets'), 'relay.js'],
+  'show.js': [path.join(ROOT, 'assets'), 'show.js'],
 };
 const PINNED_CACHE = 'private, max-age=31536000, immutable';
 // dl/ content is never a page: `sandbox` is the backstop if a browser renders an attachment (an SVG) top-level.
 const DL_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+// The page show_artifact writes into inherits this page's CSP, so it names no script or style rule: the agent's HTML runs
+// as authored. Only cc's origin may frame the page.
+const SHOW_CSP = "frame-ancestors 'self'";
 
 /** Decoded path segments of a raw (percent-encoded) sub-path, or null when any is unsafe. `dir` marks a trailing slash. */
 function safeSegments(raw) {
@@ -158,7 +164,7 @@ function appSubOk(sub) {
   });
 }
 
-/** The routes that serve published content: a/…, raw/…, dl/…, and the page assets. `apps` is the app host. */
+/** The routes that serve published content: a/…, raw/…, dl/…, the page assets, and show_artifact's widget page. `apps` is the app host. */
 export function contentRouter(getStore, apps) {
   const r = express.Router();
 
@@ -166,6 +172,11 @@ export function contentRouter(getStore, apps) {
     const asset = Object.hasOwn(PAGE_ASSETS, req.params.file) ? PAGE_ASSETS[req.params.file] : null;
     if (!asset) return plain(res, 404, 'Not found');
     return res.sendFile(asset[1], { root: asset[0], dotfiles: 'deny' }, (err) => { if (err) next(err); });
+  });
+
+  r.get(SHOW_PATH, (req, res) => {
+    res.set({ 'Cache-Control': 'no-cache', 'Content-Security-Policy': SHOW_CSP });
+    res.type('html').send(showPage({ prefix: rootPrefix(req.path) }));
   });
 
   r.get('/a/*', wrap(async (req, res, next) => {

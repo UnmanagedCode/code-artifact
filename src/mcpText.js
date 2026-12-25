@@ -17,6 +17,8 @@ function ack(lead, d) {
 const appLine = (app) => `app.status: ${app.status}${app.version == null ? '' : `, version ${app.version}`}${app.error ? `, error: ${app.error}` : ''}, since ${app.since}`;
 
 export const views = {
+  show: (d) => `Page "${d.title}" is shown to the user at this call. It has no link; to change it, call show_artifact again. Where the page cannot load (the Code Artifact plugin disabled or unreachable), the user sees only this text.`,
+
   publish: (d) => ack(`Published artifact ${d.id} (version ${d.version}): "${d.title}", ${d.kind}, project ${d.project}.`, d),
 
   update: (d) => ack(`Published version ${d.version} of artifact ${d.id}: "${d.title}", ${d.kind}, project ${d.project}.`, d),
