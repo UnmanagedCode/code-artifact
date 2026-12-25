@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import vm from 'node:vm';
 import { PLUGIN_ID } from '../src/links.js';
 import { fixtureFile, publish, startApp } from './_helpers.mjs';
 
@@ -117,4 +118,90 @@ test('GET _page/show.js serves assets/show.js as JavaScript', async (t) => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /javascript/);
   assert.equal(res.text, await fsp.readFile(new URL('../assets/show.js', import.meta.url), 'utf8'));
+});
+
+/** assets/show.js run against a fake DOM and a fake ccBridge. `onFirstWrite(window)` runs as a page's first script would. */
+async function widgetPage(onFirstWrite = () => {}) {
+  const frames = [], sent = [];
+  let draw, answer = { ok: true };
+  const createElement = () => {
+    const window = {};
+    const doc = {
+      writes: 0,
+      open() {},
+      write() { if (this.writes++ === 0) onFirstWrite(window, frames.length); },
+      close() {},
+      querySelector: () => ({}),
+    };
+    const frame = { contentWindow: window, contentDocument: doc, remove() {} };
+    frames.push(frame);
+    return frame;
+  };
+  vm.runInNewContext(await fsp.readFile(new URL('../assets/show.js', import.meta.url), 'utf8'), {
+    window: { ccBridge: { onToolCall: (fn) => { draw = fn; }, sendReply: async (text) => { sent.push(text); return answer; } } },
+    document: { documentElement: { classList: { contains: () => false } }, createElement, body: { appendChild() {} } },
+    MutationObserver: class { observe() {} },
+  });
+  return {
+    frames,
+    sent,
+    push: (replies, html = '<p>page</p>') => draw({ arguments: { html, title: 't' }, replies }),
+    answerWith: (next) => { answer = next; },
+  };
+}
+
+test('the page\'s first script has ccChat, and onReplies answers it at once', async () => {
+  const seen = [];
+  const page = await widgetPage((window) => window.ccChat.onReplies((replies) => seen.push(replies)));
+  page.push(['earlier']);
+  assert.deepEqual(seen, [['earlier']]);
+});
+
+test('a new reply reaches every subscriber without a redraw', async () => {
+  const seen = [], second = [], late = [];
+  const page = await widgetPage((window) => {
+    window.ccChat.onReplies((replies) => seen.push(replies));
+    window.ccChat.onReplies((replies) => second.push(replies));
+  });
+  page.push([]);
+  const [frame] = page.frames;
+  const writes = frame.contentDocument.writes;
+  page.push(['yes']);
+  assert.equal(page.frames.length, 1);
+  assert.equal(frame.contentDocument.writes, writes);
+  assert.deepEqual(seen, [[], ['yes']]);
+  assert.deepEqual(second, [[], ['yes']]);
+  frame.contentWindow.ccChat.onReplies((replies) => late.push(replies));
+  assert.deepEqual(late, [['yes']]);
+});
+
+test('reply sends once and gives back cc\'s answer', async () => {
+  const page = await widgetPage();
+  page.push([]);
+  const { ccChat } = page.frames[0].contentWindow;
+  for (const answer of [{ ok: true }, { ok: false, code: 'SESSION_NOT_LIVE' }]) {
+    page.answerWith(answer);
+    page.sent.length = 0;
+    assert.deepEqual(await ccChat.reply('x'), answer);
+    assert.deepEqual(page.sent, ['x']);
+  }
+});
+
+test('other html draws a new frame and drops the old page\'s subscribers', async () => {
+  const seen = [];
+  const page = await widgetPage((window, frame) => window.ccChat.onReplies((replies) => seen.push([frame, replies.length])));
+  page.push([]);
+  page.push([], '<p>other</p>');
+  page.push(['yes'], '<p>other</p>');
+  assert.equal(page.frames.length, 2);
+  assert.deepEqual(seen, [[1, 0], [2, 0], [2, 1]]);
+});
+
+test('the tool description names exactly the ccChat functions a page gets', async () => {
+  const page = await widgetPage();
+  page.push([]);
+  const manifest = JSON.parse(await fsp.readFile(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
+  const { description } = manifest.mcp.tools.find((tool) => tool.name === 'show_artifact');
+  const named = new Set([...description.matchAll(/ccChat\.(\w+)/g)].map((m) => m[1]));
+  assert.deepEqual([...named].sort(), Object.keys(page.frames[0].contentWindow.ccChat).sort());
 });

@@ -1,9 +1,9 @@
 // Real-browser check of show_artifact: a host page standing in for cc frames the widget page through a proxy that mounts a
-// sandboxed backend at plugins/code-artifact/, serves a stub /pluginBridge.js and hands the page a real call's arguments.
+// sandboxed backend at plugins/code-artifact/, serves a stub /pluginBridge.js, hands the page a real call's arguments and keeps the replies it sends.
 // A second port plays the CDN, so nothing leaves loopback.
 // Run: node harness/playwright/show.mjs   (export CC_PROJECTS_ROOT outside cc)
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,23 +40,36 @@ const cdn = http.createServer((req, res) => {
   res.end(file?.[1] ?? '');
 });
 
-// The parts of cc's bridge the widget page relies on: the theme mirror, `ready`, and `onToolCall` for messages from the parent.
+// The parts of cc's bridge the widget page relies on: the theme mirror, `ready`, `onToolCall` for messages from the parent, and `sendReply`.
 const BRIDGE = `(function () {
-  var host = window.parent.document.documentElement, root = document.documentElement, call = null, subscribers = [];
+  var host = window.parent.document.documentElement, root = document.documentElement, call = null, subscribers = [], pending = {}, sent = 0;
   var sync = function () { root.classList.toggle('dark', host.classList.contains('dark')); };
   sync();
   new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['class'] });
-  window.ccBridge = { onToolCall: function (fn) { subscribers.push(fn); if (call) fn(call); } };
+  window.ccBridge = {
+    onToolCall: function (fn) { subscribers.push(fn); if (call) fn(call); },
+    sendReply: function (text) {
+      var id = 'r' + ++sent;
+      window.parent.postMessage({ cc: 1, type: 'sendReply', id: id, text: text }, window.location.origin);
+      return new Promise(function (resolve) { pending[id] = resolve; });
+    },
+  };
   window.addEventListener('message', function (ev) {
-    if (ev.origin !== window.location.origin || ev.source !== window.parent || ev.data.type !== 'toolCall') return;
+    if (ev.origin !== window.location.origin || ev.source !== window.parent) return;
+    if (ev.data.type === 'result' && pending[ev.data.id]) {
+      pending[ev.data.id](ev.data.ok ? { ok: true } : { ok: false, code: ev.data.code });
+      delete pending[ev.data.id];
+    }
+    if (ev.data.type !== 'toolCall') return;
     call = ev.data;
     subscribers.forEach(function (fn) { fn(call); });
   });
   document.addEventListener('DOMContentLoaded', function () { window.parent.postMessage({ cc: 1, type: 'ready' }, window.location.origin); });
 })();`;
 
-// The chat: it keeps the call (`widget`, `args`) and posts it to the page on `ready`, as cc does live and after a reload.
-const hostPage = ({ widget, args }) => `<!doctype html>
+// The chat: it keeps the call (`widget`, `args`, `replies`) and posts it to the page on `ready`, as cc does live and after a
+// reload, and again after each reply.
+const hostPage = ({ widget, args, replies }) => `<!doctype html>
 <html class="">
 <head>
 <meta charset="utf-8">
@@ -70,12 +83,19 @@ iframe { display: block; width: 100%; border: 1px solid gray; }</style>
 <iframe id="widget"></iframe>
 <script>
 if (sessionStorage.dark) document.documentElement.className = 'dark';
-const call = ${JSON.stringify({ widget, args }).replace(/</g, '\\u003c')};
+const call = ${JSON.stringify({ widget, args, replies }).replace(/</g, '\\u003c')};
 const frame = document.getElementById('widget');
 caption.textContent = call.widget.title;
 frame.style.height = call.widget.height + 'px';
-window.postCall = () => frame.contentWindow.postMessage({ cc: 1, type: 'toolCall', toolUseId: 't1', tool: 'show_artifact', arguments: call.args, result: '', replies: [] }, location.origin);
-window.addEventListener('message', (e) => { if (e.source === frame.contentWindow && e.data.type === 'ready') postCall(); });
+window.postCall = () => frame.contentWindow.postMessage({ cc: 1, type: 'toolCall', toolUseId: 't1', tool: 'show_artifact', arguments: call.args, result: '', replies: call.replies }, location.origin);
+window.addEventListener('message', async (e) => {
+  if (e.source !== frame.contentWindow) return;
+  if (e.data.type === 'ready') postCall();
+  if (e.data.type !== 'sendReply') return;
+  const answer = await (await fetch('/reply', { method: 'POST', body: e.data.text })).json();
+  frame.contentWindow.postMessage({ cc: 1, type: 'result', id: e.data.id, ...answer }, location.origin);
+  if (answer.ok) { call.replies.push(e.data.text); postCall(); }
+});
 frame.src = '${MOUNT}' + call.widget.path;
 </script>
 </body>
@@ -85,6 +105,18 @@ let backend = await boot();
 let current = null;
 const host = http.createServer((req, res) => {
   if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(hostPage(current)); }
+  if (req.url === '/reply') {
+    let text = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { text += chunk; });
+    req.on('end', () => {
+      current.sends += 1;
+      if (!current.refuse) current.replies.push(text);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(current.refuse ? { ok: false, code: current.refuse } : { ok: true }));
+    });
+    return;
+  }
   if (req.url === '/favicon.ico') { res.writeHead(204); return res.end(); }
   if (req.url === '/pluginBridge.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(BRIDGE); }
   if (!req.url.startsWith(`${MOUNT}/`)) { res.writeHead(404); return res.end(); }
@@ -107,7 +139,7 @@ async function show(args) {
   });
   const body = await res.json();
   assert.ok(body.widget, JSON.stringify(body));
-  current = { widget: body.widget, args };
+  current = { widget: body.widget, args, replies: [], sends: 0, refuse: null };
 }
 
 const COMPLETE = `<!DOCTYPE html>
@@ -134,6 +166,15 @@ const FRAGMENT = `<h3 id="h">A fragment with no styles of its own</h3>
 <p>Long running text that has to wrap on a narrow phone instead of pushing the page sideways, followed by a list.</p>
 <ul><li>First</li><li>Second</li></ul>
 <script>window.ran = true;</script>`;
+
+// The documented reply example, plus a field whose state must survive and a record of what `onReplies` gave synchronously.
+const EXAMPLE = readFileSync(path.join(ROOT, 'docs', 'features.md'), 'utf8').match(/```html\n((?:(?!```)[\s\S])*ccChat(?:(?!```)[\s\S])*)```/)[1];
+const ASK = `${EXAMPLE}<input id="note" aria-label="Note">
+<script>
+let seen = 'not called';
+ccChat.onReplies((replies) => { if (seen === 'not called') seen = [...replies]; });
+window.atLoad = seen;
+</script>`;
 
 const luminance = (rgb) => {
   const [r, g, b] = rgb.match(/[\d.]+/g).map(Number);
@@ -231,6 +272,47 @@ try {
     ({ outer, inner } = await open(page));
     await inner.locator('#before').waitFor({ state: 'visible' });
     await outer.waitForFunction(() => performance.getEntriesByType('navigation')[0].loadEventEnd > 0, null, { timeout: 5000 });
+
+    // 9. A page sends an answer back.
+    await show({ html: ASK, title: 'Ask' });
+    ({ outer, inner } = await open(page));
+    const yes = () => inner.getByRole('button', { name: 'Yes' });
+    await yes().waitFor();
+    assert.equal(await inner.getByRole('button').count(), 2);
+    assert.deepEqual(await inner.evaluate(() => window.atLoad), []);
+    const shoot = async (name) => {
+      const file = path.join(outDir, `${name}.png`);
+      await page.screenshot({ path: file, animations: 'disabled' });
+      shots.push(file);
+    };
+    await shoot('show-ask-open');
+
+    await inner.fill('#note', 'typed');
+    await inner.evaluate(() => { window.marker = 'kept'; });
+    current.refuse = 'SESSION_NOT_LIVE';
+    await yes().click();
+    await inner.getByText('Not sent: SESSION_NOT_LIVE').waitFor();
+    assert.ok(await yes().isEnabled());
+    assert.ok(await inner.getByRole('button', { name: 'No' }).isEnabled());
+    assert.deepEqual(current.replies, []);
+
+    current.refuse = null;
+    current.sends = 0;
+    await yes().dblclick();
+    await inner.getByText('Answered: Yes').waitFor();
+    assert.equal(current.sends, 1);
+    assert.deepEqual(current.replies, ['Yes']);
+    assert.equal(await inner.inputValue('#note'), 'typed');
+    assert.equal(await inner.evaluate(() => window.marker), 'kept');
+    assert.equal(await outer.locator('iframe').count(), 1);
+    await shoot('show-ask-answered');
+
+    await page.reload();
+    ({ inner } = await frames(page));
+    await inner.getByText('Answered: Yes').waitFor();
+    assert.equal(await inner.getByRole('button').count(), 0);
+    assert.deepEqual(await inner.evaluate(() => window.atLoad), ['Yes']);
+    assert.equal(current.sends, 1);
   });
 
   // 5 and the screenshots: desktop and phone, light and dark.
