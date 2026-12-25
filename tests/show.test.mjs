@@ -157,9 +157,12 @@ test('the page\'s first script has ccChat, and onReplies answers it at once', as
   assert.deepEqual(seen, [['earlier']]);
 });
 
-test('a new reply reaches the subscribers without a redraw', async () => {
-  const seen = [], late = [];
-  const page = await widgetPage((window) => window.ccChat.onReplies((replies) => seen.push(replies)));
+test('a new reply reaches every subscriber without a redraw', async () => {
+  const seen = [], second = [], late = [];
+  const page = await widgetPage((window) => {
+    window.ccChat.onReplies((replies) => seen.push(replies));
+    window.ccChat.onReplies((replies) => second.push(replies));
+  });
   page.push([]);
   const [frame] = page.frames;
   const writes = frame.contentDocument.writes;
@@ -167,6 +170,7 @@ test('a new reply reaches the subscribers without a redraw', async () => {
   assert.equal(page.frames.length, 1);
   assert.equal(frame.contentDocument.writes, writes);
   assert.deepEqual(seen, [[], ['yes']]);
+  assert.deepEqual(second, [[], ['yes']]);
   frame.contentWindow.ccChat.onReplies((replies) => late.push(replies));
   assert.deepEqual(late, [['yes']]);
 });
