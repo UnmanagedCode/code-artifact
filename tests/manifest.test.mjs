@@ -116,7 +116,7 @@ test('show_artifact\'s limits, enum and defaults equal the ones the handler appl
   assert.deepEqual(fit.enum, FITS);
   assert.equal(fit.default, FITS[0]);
   assert.deepEqual({ min: width.minimum, max: width.maximum, default: width.default }, WIDTH);
-  assert.deepEqual({ min: height.minimum, max: height.maximum, default: height.default }, HEIGHT);
+  assert.deepEqual({ min: height.minimum, max: height.maximum }, HEIGHT);
   assert.equal(title.maxLength, TITLE_MAX);
 });
 

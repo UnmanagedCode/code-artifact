@@ -6,12 +6,13 @@ import { bad, checkKeys, int, str } from './args.js';
 export const SHOW_PATH = '/widget/show';
 export const FITS = ['stretch', 'scale', 'fixed'];
 export const WIDTH = { min: 40, max: 2000, default: 720 };
-export const HEIGHT = { min: 20, max: 2000, default: 400 };
+export const HEIGHT = { min: 20, max: 2000 };
 export const TITLE_MAX = 120;
 
 /**
- * The widget's `{title, fit, height, width?}` with defaults applied. The checks repeat the manifest's because cc silently
- * ignores a bad widget, and the text would then claim a page nobody sees.
+ * The widget's `{title, fit, height?, width?}` with defaults applied. `height` is present only when the call gives one;
+ * without it cc follows the page. The checks repeat the manifest's because cc silently ignores a bad widget, and the text
+ * would then claim a page nobody sees.
  */
 export function show(args, { widgetVersion } = {}) {
   if (!widgetVersion) {
@@ -23,6 +24,6 @@ export function show(args, { widgetVersion } = {}) {
   const fit = args.fit === undefined ? FITS[0] : args.fit;
   if (!FITS.includes(fit)) throw bad(`fit must be one of ${FITS.join(', ')}`);
   const width = int(args, 'width', WIDTH) ?? WIDTH.default;
-  const height = int(args, 'height', HEIGHT) ?? HEIGHT.default;
-  return { title, fit, height, ...(fit === 'stretch' ? {} : { width }) };
+  const height = int(args, 'height', HEIGHT);
+  return { title, fit, ...(height === undefined ? {} : { height }), ...(fit === 'stretch' ? {} : { width }) };
 }
