@@ -7,6 +7,7 @@ import { migrateLegacyStore } from './src/migrateLegacyStore.js';
 import { Store } from './src/store.js';
 import { createCc } from './src/cc.js';
 import { createAppHost } from './src/appHost.js';
+import { createFolders } from './src/folders.js';
 import { appProxyRouter, appUpgrade } from './src/appProxy.js';
 import { createOps } from './src/ops.js';
 import { createTools, handle } from './src/mcp.js';
@@ -26,15 +27,17 @@ export async function createServer({ storeDir, distDir = DEFAULT_DIST, ccUrl: cc
   };
   const apps = createAppHost({ store: getStore, storeDir, mount, timings: appTimings });
   await apps.reapOrphans();
-  const ops = createOps({ store: getStore, cc: createCc(cc), apps, limits });
+  const conductor = createCc(cc);
+  const ops = createOps({ store: getStore, cc: conductor, apps, limits });
+  const folders = createFolders({ cc: conductor });
 
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
   app.use(appProxyRouter(apps)); // before the JSON gate: an app's own form posts pass
   app.use(jsonOnlyMutations);
-  app.use('/api', apiRouter({ ops, tools: createTools(ops), handleMcp: handle }));
-  app.use(contentRouter(getStore, apps));
+  app.use('/api', apiRouter({ ops, tools: createTools(ops, folders), handleMcp: handle }));
+  app.use(contentRouter(getStore, apps, folders));
   mountUi(app, distDir);
   terminalHandlers(app);
 

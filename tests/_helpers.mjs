@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import * as tar from 'tar';
 import { createServer } from '../server.js';
 import { checkReply } from './_mcpContract.mjs';
+import { runExec } from './_fakeExec.mjs';
 
 /** A fresh temp dir, removed when the test ends. */
 export async function tmp(t, prefix = 'ca-test-') {
@@ -98,35 +100,53 @@ export async function rawTarball(t, entries, name = 'raw.tgz') {
   return file;
 }
 
-/** A fake conductor: `/api/projects/:name/location` and `/api/instances`. */
-export async function fakeCc(t, { projects = [], instances = [], status } = {}) {
+/**
+ * A fake conductor: `/api/projects/:name/location`, `/api/instances` and `/api/exec`. `placements` maps a project to its
+ * `{system, remoteId}`; a name in `projects` alone is local. `exec(body, res)` answers `{status, body}` and really runs the
+ * command by default. `execs` records every exec body.
+ */
+export async function fakeCc(t, { projects = [], placements = {}, instances = [], status, exec = runExec } = {}) {
   const calls = [];
-  const server = http.createServer((req, res) => {
+  const execs = [];
+  const server = http.createServer(async (req, res) => {
     calls.push(req.url);
     if (status) { res.statusCode = status; return res.end('{}'); }
     const loc = /^\/api\/projects\/([^/]+)\/location$/.exec(req.url);
     res.setHeader('content-type', 'application/json');
     if (loc) {
-      const ok = projects.includes(decodeURIComponent(loc[1]));
+      const name = decodeURIComponent(loc[1]);
+      const ok = projects.includes(name) || Object.hasOwn(placements, name);
       res.statusCode = ok ? 200 : 404;
-      return res.end(JSON.stringify(ok ? { name: loc[1] } : { error: 'nope', code: 'PROJECT_UNKNOWN' }));
+      return res.end(JSON.stringify(ok ? { name, system: 'local', remoteId: null, ...placements[name] } : { error: 'nope', code: 'PROJECT_UNKNOWN' }));
     }
     if (req.url === '/api/instances') return res.end(JSON.stringify(instances));
+    if (req.url === '/api/exec' && req.method === 'POST') {
+      let text = '';
+      req.setEncoding('utf8');
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text);
+      execs.push(body);
+      const answer = await exec(body, res);
+      res.statusCode = answer.status;
+      return res.end(JSON.stringify(answer.body));
+    }
     res.statusCode = 404;
     return res.end('{}');
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => { server.close(r); server.closeAllConnections(); }));
-  return { url: `http://127.0.0.1:${server.address().port}`, calls };
+  return { url: `http://127.0.0.1:${server.address().port}`, calls, execs };
 }
 
-/** An unused loopback URL: a cc that is down. */
+/**
+ * A loopback URL that drops every connection: a cc that is down. The port stays held, so that no server started later gets it
+ * and answers in its place.
+ */
 export async function deadUrl() {
-  const s = http.createServer();
+  const s = net.createServer((socket) => socket.destroy());
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const { port } = s.address();
-  await new Promise((r) => s.close(r));
-  return `http://127.0.0.1:${port}`;
+  s.unref();
+  return `http://127.0.0.1:${s.address().port}`;
 }
 
 /**

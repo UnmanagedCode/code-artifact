@@ -9,14 +9,14 @@ const FORMATS = ['text', 'json'];
  * `text(data, args)` renders it as prose for agents, and `widget(data)`, where present, is the chat widget a text reply
  * carries. `host` holds what the request says cc can do: `{widgetVersion}`.
  */
-export function createTools(ops) {
+export function createTools(ops, folders) {
   return {
     publish_artifact: { run: (args, caller) => ops.publish(args, caller), text: views.publish },
     update_artifact: { run: (args, caller) => ops.update(args, caller), text: views.update },
     list_artifacts: { run: (args) => ops.list(args), text: views.list },
     get_artifact: { run: (args) => ops.get(args), text: views.get },
     delete_artifact: { run: (args) => ops.remove(args), text: views.remove },
-    show_artifact: { run: (args, _caller, host) => show(args, host), text: views.show, widget: (d) => ({ version: 1, path: SHOW_PATH, ...d }) },
+    show_artifact: { run: (args, caller, host) => show(args, caller, { ...host, folders }), text: views.show, widget: (d) => ({ version: 1, path: SHOW_PATH, ...d }) },
   };
 }
 

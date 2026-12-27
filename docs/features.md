@@ -97,6 +97,11 @@ Worked example, `keep` (a Vite scaffold published without `node_modules`):
 - **Width:** `scale` and `fixed` take `width`; its default is `WIDTH` in `src/show.js`.
 - **Height:** without `height` the space follows the page's height, growing and shrinking. Give one for a page that fills its viewport or changes by itself; a given height stays fixed. Cases and limits: cc's `docs/plugins/widgets.md` ("Height"). The layout rules agents get are in the `html` parameter description (`conductor.plugin.json`).
 - The HTML runs unsandboxed and without the plugin's CSP, with cc's API reach (the same trusted stance as a static site). Scripts run, and libraries and styles load from full `https` URLs.
+- **Local files:** `dir`, an absolute folder, lets relative URLs in the page load that folder's files and subfolders (images, stylesheets, scripts, `fetch`), so they need not be inlined. Without `dir` nothing changes.
+  - The folder is on the System the session's commands run on; a conductor's is on the cc host.
+  - Files are read each time the page loads and never copied: a changed file shows as changed, a deleted one as missing.
+  - Only files inside the folder are served; a symlink must stay inside it.
+  - Refused at the call, and the page is not shown: a relative path, a missing folder, a path that is not a folder or cannot be read, a path too long to address.
 - **Theme:** text, background, links and form controls follow cc's light or dark theme, live, until the page sets its own `color-scheme` or colours.
 - **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text. A cc whose bridge has no `followHeightOf` shows the page blank.
 - **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing or `AskUserQuestion` cannot ask it, and to publish large or lasting pages instead. Workers have the tool too.
@@ -133,12 +138,21 @@ Known limits:
 
 - The page goes away with its call: a rewind, or cc pruning the call. The HTML stays in the agent's context.
 - A link without `target="_blank"` replaces the page inside the frame, a `cc.internal` link included, and `location.reload()` or a `<form>` submitted without `preventDefault()` blanks it, until the chat is reloaded.
-- Relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available: use `ccChat.reply()`; it goes to this chat, not to a publishing session.
+- Without `dir`, relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available: use `ccChat.reply()`; it goes to this chat, not to a publishing session.
 - Rewinding past a reply removes it from `onReplies`.
 - `prefers-color-scheme` follows the OS, not cc. A page that sets only a text or only a background colour can be unreadable in one theme.
 - A page taller than its given `height`, or than cc's maximum when none is given, scrolls inside itself.
 - A conductor that is already running gets the tool and the convention at its next spawn or resume.
 - Rendering is verified in Chromium only.
+
+Limits of `dir`:
+
+- A file on a remote System over `REMOTE_FILE_MAX` (`src/folders.js`) does not load.
+- A remote file answers no `Range` request, so a video from it cannot seek.
+- A remote read the browser has abandoned still runs to its end and keeps its `REMOTE_READS` slot (`src/folders.js`).
+- `/x.png` and `../x.png` do not reach the folder.
+- A very long folder path is refused.
+- When cc is opened over plain HTTP from another machine, an HTML file from the folder shown in a frame is isolated from the page.
 
 ## Viewing
 
