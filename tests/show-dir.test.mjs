@@ -6,7 +6,6 @@ import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { REMOTE_FILE_MAX, REMOTE_READS } from '../src/folders.js';
-import { WIDGET_PATH_MAX } from '../src/show.js';
 import { runExec } from './_fakeExec.mjs';
 import { deadUrl, fakeCc, startApp, tmp, writeTree } from './_helpers.mjs';
 
@@ -64,9 +63,9 @@ test('the call\'s path leads to the widget page, and a file beneath it returns i
   }
 });
 
-test('subfolders and names with a space, %, #, non-ASCII letters or a leading dot load', async (t) => {
+test('subfolders and names with a space, %, #, non-ASCII letters, a leading dot or dash load', async (t) => {
   const { app } = await boot(t);
-  const names = ['sub/deeper/x.txt', 'a b.txt', '100%.txt', '#1.txt', 'ünï 中.txt', '.hidden', 'q?.txt'];
+  const names = ['sub/deeper/x.txt', 'a b.txt', '100%.txt', '#1.txt', 'ünï 中.txt', '.hidden', 'q?.txt', '-n', '--help', '-rf.txt'];
   const dir = await fixture(t, Object.fromEntries(names.map((n) => [n, `content of ${n}`])));
   for (const project of BOTH) {
     const widgetPath = await open(app, dir, project);
@@ -75,6 +74,17 @@ test('subfolders and names with a space, %, #, non-ASCII letters or a leading do
       assert.equal(res.status, 200, `${project} ${name}`);
       assert.equal(res.body.toString(), `content of ${name}`, `${project} ${name}`);
     }
+  }
+});
+
+test('an index.html is served when asked for by name; only the bare address is the widget page', async (t) => {
+  const { app } = await boot(t);
+  const dir = await fixture(t, { 'index.html': 'the folder\'s own', 'sub/index.html': 'the subfolder\'s own' });
+  for (const project of BOTH) {
+    const widgetPath = await open(app, dir, project);
+    assert.equal((await get(app, `${widgetPath}index.html`)).body.toString(), 'the folder\'s own', project);
+    assert.equal((await get(app, `${widgetPath}sub/index.html`)).body.toString(), 'the subfolder\'s own', project);
+    assert.ok((await get(app, widgetPath)).body.toString().includes('_page/show.js'), project);
   }
 });
 
@@ -115,6 +125,36 @@ test('nothing outside dir is served, and an inside symlink is', async (t) => {
     }
     const linked = await get(app, `${widgetPath}in-link`);
     assert.deepEqual([linked.status, linked.body.toString()], [200, 'ok'], project);
+  }
+});
+
+test('a folder that has gone since the call serves nothing, not even a name that exists from "/"', async (t) => {
+  const { app } = await boot(t);
+  await fsp.access('/etc/passwd');
+  for (const project of BOTH) {
+    const dir = await fixture(t, { 'a.txt': 'x' });
+    const widgetPath = await open(app, dir, project);
+    assert.equal((await get(app, `${widgetPath}a.txt`)).status, 200, project);
+    await fsp.rm(dir, { recursive: true });
+    for (const name of ['a.txt', 'etc/passwd']) {
+      const res = await get(app, widgetPath + name);
+      assert.equal(res.status, 404, `${project} ${name}`);
+      assert.doesNotMatch(res.body.toString(), /root:/, `${project} ${name}`);
+    }
+  }
+});
+
+test('a dir that is a symlink to a folder serves its files', async (t) => {
+  const { app } = await boot(t);
+  const base = await fixture(t, { 'real/a.txt': 'through the link', 'real/sub/b.txt': 'below' });
+  const link = path.join(base, 'link');
+  await fsp.symlink('real', link);
+  for (const project of BOTH) {
+    const widgetPath = await open(app, link, project);
+    for (const [name, content] of [['a.txt', 'through the link'], ['sub/b.txt', 'below']]) {
+      const res = await get(app, widgetPath + name);
+      assert.deepEqual([res.status, res.body.toString()], [200, content], `${project} ${name}`);
+    }
   }
 });
 
@@ -282,6 +322,9 @@ test('files are read on the caller\'s System', async (t) => {
   for (const body of [sshCheck, sshRead]) assert.deepEqual([body.system, 'remoteId' in body], ['ssh', false]);
   assert.equal((await get(app, `${await open(app, dir, '.conduct')}a.txt`)).status, 200);
   assert.equal(cc.execs.length, 4, 'the conductor reads locally');
+  const asked = cc.calls.length;
+  assert.equal((await get(app, `${await open(app, dir, undefined)}a.txt`)).status, 200);
+  assert.deepEqual([cc.calls.length, cc.execs.length], [asked, 4], 'a call with no project is local, and cc is not asked');
 });
 
 test('standalone, a folder is local', async (t) => {
@@ -300,7 +343,12 @@ test('a local read makes no exec call and answers Range with 206', async (t) => 
 
 test('a failed remote read is visible: over the limit is 413, a refused exec or a cc that is down is 502', async (t) => {
   let answer = null;
-  const { app, cc } = await boot(t, { exec: (body) => answer ?? runExec(body) });
+  let dropped = false;
+  const exec = (body, res) => {
+    if (dropped) res.destroy(); // the location lookup still answers
+    return answer ?? runExec(body);
+  };
+  const { app, cc } = await boot(t, { exec });
   const dir = await fixture(t, { 'a.txt': 'x' });
   const url = `${await open(app, dir, 'far')}a.txt`;
   t.mock.method(console, 'error', () => {});
@@ -320,6 +368,12 @@ test('a failed remote read is visible: over the limit is 413, a refused exec or 
   assert.equal(refused.code, 'CC_UNREACHABLE');
   assert.match(refused.error, /the system could not be reached/);
 
+  dropped = true;
+  const asked = cc.execs.length;
+  assert.equal((await get(app, url)).status, 502);
+  assert.equal((await show(app, dir, 'far')).code, 'CC_UNREACHABLE');
+  assert.equal(cc.execs.length, asked + 2, 'both reached exec');
+
   const down = await startApp(t, { ccUrl: await deadUrl() });
   assert.equal((await get(down, url)).status, 502);
   assert.equal((await show(down, dir, 'far')).code, 'CC_UNREACHABLE');
@@ -327,9 +381,13 @@ test('a failed remote read is visible: over the limit is 413, a refused exec or 
   assert.ok(cc.execs.length > 0);
 });
 
-/** Polls until `done()`; the test runner's timeout bounds it. */
-async function until(done) {
-  while (!done()) await new Promise((r) => setImmediate(r));
+/** Polls until `done()`, and fails naming `what` after a deadline: the runner's timeout does not stop a polling loop. */
+async function until(done, what) {
+  const deadline = performance.now() + 10_000;
+  while (!done()) {
+    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setImmediate(r));
+  }
 }
 
 /** A fake exec that holds every read until `release()`, and records which were cut off. */
@@ -347,25 +405,31 @@ function heldExec() {
     return runExec(body);
   };
   const release = () => { state.open = true; held.splice(0).forEach((r) => r()); };
-  return { exec, state, release };
+  /** Holds reads again after a `release()`, and forgets what was counted. */
+  const hold = () => Object.assign(state, { open: false, most: 0, started: [] });
+  return { exec, state, release, hold };
 }
 
-test('ten remote reads at once run at most REMOTE_READS at a time, and all are answered', async (t) => {
-  const { exec, state, release } = heldExec();
+test('ten remote reads at once run at most REMOTE_READS at a time, and all are answered, burst after burst', async (t) => {
+  const { exec, state, release, hold } = heldExec();
   const { app } = await boot(t, { exec });
   const names = Array.from({ length: 10 }, (_, i) => `${i}.txt`);
   const dir = await fixture(t, Object.fromEntries(names.map((n) => [n, n])));
   const widgetPath = await open(app, dir, 'far');
   let received = 0;
   app.server.on('request', () => { received++; });
-  const replies = names.map((n) => get(app, widgetPath + n));
-  await until(() => received === 10 && state.started.length === REMOTE_READS);
-  // Every read the limit allows has started; one more round trip through the server gives a leak the chance to show.
-  await get(app, '/api/health');
-  assert.equal(state.started.length, REMOTE_READS);
-  release();
-  assert.deepEqual((await Promise.all(replies)).map((r) => r.body.toString()), names);
-  assert.equal(state.most, REMOTE_READS);
+  for (const burst of ['first', 'second']) {
+    hold();
+    received = 0;
+    const replies = names.map((n) => get(app, widgetPath + n));
+    await until(() => received === 10 && state.started.length >= REMOTE_READS, `the ${burst} burst to fill the limit`);
+    // Every read the limit allows has started; one more round trip through the server gives a leak the chance to show.
+    await get(app, '/api/health');
+    assert.equal(state.started.length, REMOTE_READS, burst);
+    release();
+    assert.deepEqual((await Promise.all(replies)).map((r) => r.body.toString()), names, burst);
+    assert.equal(state.most, REMOTE_READS, burst);
+  }
 });
 
 test('a client that leaves cuts off its running read, and a queued read is never started', async (t) => {
@@ -384,13 +448,13 @@ test('a client that leaves cuts off its running read, and a queued read is never
   const { hostname, port } = new URL(app.base);
   const start = (name) => http.get({ host: hostname, port, path: widgetPath + name }).on('error', () => {}).on('response', (res) => res.resume());
   const running = names.slice(0, REMOTE_READS).map(start);
-  await until(() => state.started.length === REMOTE_READS);
+  await until(() => state.started.length === REMOTE_READS, 'the reads to start');
   const queued = start('queued');
-  await until(() => received.has('queued'));
+  await until(() => received.has('queued'), 'the queued request to arrive');
   queued.destroy();
-  await until(() => closed.has('queued'));
+  await until(() => closed.has('queued'), 'the queued response to close');
   running[0].destroy();
-  await until(() => state.cut.includes('0'));
+  await until(() => state.cut.includes('0'), 'the running read to be cut off');
   release();
   assert.equal((await get(app, `${widgetPath}after`)).status, 200);
   assert.ok(!cc.execs.some((b) => b.argv[5] === 'queued'));
@@ -400,14 +464,15 @@ test('the longest folder path that fits works; one byte more is INVALID_ARGUMENT
   const app = await startApp(t);
   const base = await tmp(t);
   // The widget path is `/widget/show/` + base64url(JSON.stringify(['local', null, dir])) + `/`.
-  const fits = (dir) => `/widget/show/${Buffer.from(JSON.stringify(['local', null, dir])).toString('base64url')}/`.length <= WIDGET_PATH_MAX;
+  // 512 is cc's limit on a widget path, written out: cc owns it, and silently drops a longer widget.
+  const fits = (dir) => `/widget/show/${Buffer.from(JSON.stringify(['local', null, dir])).toString('base64url')}/`.length <= 512;
   const long = `${base}/${'a'.repeat(200)}/`;
   let dir = `${long}b`;
   while (fits(`${dir}b`)) dir += 'b';
   await writeTree(dir, { 'a.txt': 'deep' });
   await fsp.mkdir(`${dir}b`);
   const widgetPath = await open(app, dir, 'p');
-  assert.ok(widgetPath.length <= WIDGET_PATH_MAX);
+  assert.equal(widgetPath.length, 512);
   assert.equal((await get(app, `${widgetPath}a.txt`)).body.toString(), 'deep');
   const reply = await show(app, `${dir}b`, 'p');
   assert.equal(reply.code, 'INVALID_ARGUMENT');

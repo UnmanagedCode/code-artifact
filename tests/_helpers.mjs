@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -137,13 +138,15 @@ export async function fakeCc(t, { projects = [], placements = {}, instances = []
   return { url: `http://127.0.0.1:${server.address().port}`, calls, execs };
 }
 
-/** An unused loopback URL: a cc that is down. */
+/**
+ * A loopback URL that drops every connection: a cc that is down. The port stays held, so that no server started later gets it
+ * and answers in its place.
+ */
 export async function deadUrl() {
-  const s = http.createServer();
+  const s = net.createServer((socket) => socket.destroy());
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const { port } = s.address();
-  await new Promise((r) => s.close(r));
-  return `http://127.0.0.1:${port}`;
+  s.unref();
+  return `http://127.0.0.1:${s.address().port}`;
 }
 
 /**
