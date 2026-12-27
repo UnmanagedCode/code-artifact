@@ -101,7 +101,7 @@ Worked example, `keep` (a Vite scaffold published without `node_modules`):
   - The folder is on the System the session's commands run on; a conductor's is on the cc host.
   - Files are read each time the page loads and never copied: a changed file shows as changed, a deleted one as missing.
   - Only files inside the folder are served; a symlink must stay inside it.
-  - Refused at the call, and the page is not shown: a relative path, a missing folder, a path that is not a folder, a path too long to address.
+  - Refused at the call, and the page is not shown: a relative path, a missing folder, a path that is not a folder or cannot be read, a path too long to address.
 - **Theme:** text, background, links and form controls follow cc's light or dark theme, live, until the page sets its own `color-scheme` or colours.
 - **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text. A cc whose bridge has no `followHeightOf` shows the page blank.
 - **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing or `AskUserQuestion` cannot ask it, and to publish large or lasting pages instead. Workers have the tool too.
@@ -149,6 +149,7 @@ Limits of `dir`:
 
 - A file on a remote System over `REMOTE_FILE_MAX` (`src/folders.js`) does not load.
 - A remote file answers no `Range` request, so a video from it cannot seek.
+- A remote read the browser has abandoned still runs to its end and keeps its `REMOTE_READS` slot (`src/folders.js`).
 - `/x.png` and `../x.png` do not reach the folder.
 - A very long folder path is refused.
 - When cc is opened over plain HTTP from another machine, an HTML file from the folder shown in a frame is isolated from the page.

@@ -147,6 +147,34 @@ test('a missing dir, a file and a relative path are refused at the call, naming 
   }
 });
 
+// Root reads past permission bits.
+const AS_ROOT = process.getuid() === 0 && 'runs as root, which ignores permission bits';
+
+test('an unreadable file is a 404', { skip: AS_ROOT }, async (t) => {
+  const { app } = await boot(t);
+  const dir = await fixture(t, { 'locked.txt': 'x' });
+  await fsp.chmod(path.join(dir, 'locked.txt'), 0o000);
+  for (const project of BOTH) {
+    assert.equal((await get(app, `${await open(app, dir, project)}locked.txt`)).status, 404, project);
+  }
+});
+
+test('a local dir under a parent that may not be entered is refused at the call, naming the path', { skip: AS_ROOT }, async (t) => {
+  const { app } = await boot(t);
+  const base = await fixture(t, { 'locked/shots/': '' });
+  const locked = path.join(base, 'locked');
+  const dir = path.join(locked, 'shots');
+  await fsp.chmod(locked, 0o000);
+  try {
+    const reply = await show(app, dir, 'here');
+    assert.equal(reply.code, 'INVALID_ARGUMENT', reply.error);
+    assert.ok(reply.error.includes(dir) && reply.error.includes('cannot be read'), reply.error);
+    assert.ok(!('widget' in reply));
+  } finally {
+    await fsp.chmod(locked, 0o700); // or the temp dir cannot be removed
+  }
+});
+
 test('an empty or non-string dir is INVALID_ARGUMENT', async (t) => {
   const { app } = await boot(t);
   for (const dir of ['', 5, null]) assert.equal((await show(app, dir, 'here')).code, 'INVALID_ARGUMENT', JSON.stringify(dir));

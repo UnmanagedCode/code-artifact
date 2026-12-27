@@ -69,6 +69,7 @@ export function createFolders({ cc }) {
         return (await fsp.stat(dir)).isDirectory() ? 'folder' : 'file';
       } catch (e) {
         if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return 'missing';
+        if (e.code === 'EACCES' || e.code === 'EPERM') throw new Refusal('INVALID_ARGUMENT', `dir ${dir} cannot be read: permission denied`);
         throw e;
       }
     }
@@ -94,6 +95,7 @@ export function createFolders({ cc }) {
       // Joined by hand: `path.join` would resolve `..` before the symlinks in front of it.
       real = await fsp.realpath(`${dir}/${file}`);
       if (!real.startsWith(root.endsWith(path.sep) ? root : root + path.sep) || !(await fsp.stat(real)).isFile()) return plain(res, 404, 'Not found');
+      await fsp.access(real, fsp.constants.R_OK); // `sendFile` would answer an unreadable file with a 500
     } catch (e) {
       if (['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'EACCES'].includes(e.code)) return plain(res, 404, 'Not found');
       throw e;
@@ -108,7 +110,7 @@ export function createFolders({ cc }) {
     // The client may have left while this read waited for its slot.
     if (res.destroyed) return;
     const gone = new AbortController();
-    res.on('close', () => gone.abort()); // cc then kills the command
+    res.on('close', () => gone.abort()); // cc then kills the command; its plugin proxy does not pass on a browser that leaves
     let answer;
     try {
       answer = await cc.exec(execBody(place, READ, place.dir, file), gone.signal);

@@ -54,7 +54,7 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 
 | Code | REST status | Meaning |
 |---|---|---|
-| `INVALID_ARGUMENT` | 400 | Unknown key, wrong type or length, bad format |
+| `INVALID_ARGUMENT` | 400 | Unknown key, wrong type or length, bad format; a `dir` that is not a folder, cannot be read or is too long to address |
 | `PATH_NOT_ABSOLUTE` | 400 | `path` or `dir` is relative |
 | `PATH_NOT_FOUND` | 404 | `path` or `dir` does not exist |
 | `UNSUPPORTED_SOURCE` | 422 | Neither a regular file nor a directory |
@@ -140,7 +140,7 @@ Every artifact page (`a/<id>/…` and `a/<id>/v/<n>/…`, every kind; not an app
 | `none`, or absent (plain HTTP to a host that is not loopback) | The file, with `Content-Security-Policy: sandbox allow-scripts` |
 
 - Every answer past the address check sends `Vary: Sec-Fetch-Site`. A file sends `Cache-Control: no-cache`, an `ETag` and the `Content-Type` of the requested name's extension.
-- `404`: a bad address, a NUL in `<file>`, a folder, or a file that is missing or whose real path is outside the real path of the folder; also a remote file the command cannot read. Dotfiles are served. A bad percent escape is `400`.
+- `404`: a bad address, a NUL in `<file>`, a folder, or a file that is missing, unreadable or whose real path is outside the real path of the folder. Dotfiles are served. A bad percent escape is `400`.
 - A local file is streamed, with `Range` and `Last-Modified`, at any size.
 - A remote file is read through cc's `POST /api/exec`: at most `REMOTE_READS` at once, the rest wait; no `Range`; over `REMOTE_FILE_MAX` is `413`; any other failure is `502` (logged). The limits are in `src/folders.js`.
 - Error answers are plain text and keep the plugin CSP.
