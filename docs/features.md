@@ -88,15 +88,17 @@ Worked example, `keep` (a Vite scaffold published without `node_modules`):
 
 `show_artifact` shows an HTML page in the chat, at the call: a diagram, comparison, mockup or small chart that does not need to be kept. It takes `html` (a complete document or a fragment) and a `title` (the caption). Nothing is stored: no artifact, version, list entry or link. The chat holds the call, so the page shows again after a reload or a restart, and it works while the store is unconfigured. It publishes nothing, so it is safe in plan mode.
 
-| `fit` | Box | Default size |
-|---|---|---|
-| `stretch` (default) | as wide as the chat; the layout must reflow | 400 px high |
-| `scale` | laid out at `width` × `height`, shrunk as a whole to fit a narrower chat | 720 × 400 px |
-| `fixed` | always `width` × `height`, scrolling sideways in a narrower chat | 720 × 400 px |
+| `fit` | Box |
+|---|---|
+| `stretch` (default) | as wide as the chat; the layout must reflow |
+| `scale` | laid out at `width`, shrunk as a whole to fit a narrower chat |
+| `fixed` | always `width` wide, scrolling sideways in a narrower chat |
 
+- **Width:** `scale` and `fixed` take `width`; its default is `WIDTH` in `src/show.js`.
+- **Height:** without `height` the space follows the page's height, growing and shrinking. Give one for a page that fills its viewport or changes by itself; a given height stays fixed. Cases and limits: cc's `docs/plugins/widgets.md` ("Height"). The layout rules agents get are in the `html` parameter description (`conductor.plugin.json`).
 - The HTML runs unsandboxed and without the plugin's CSP, with cc's API reach (the same trusted stance as a static site). Scripts run, and libraries and styles load from full `https` URLs.
 - **Theme:** text, background, links and form controls follow cc's light or dark theme, live, until the page sets its own `color-scheme` or colours.
-- **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text.
+- **Older cc:** a cc that cannot show a page in the chat gets the refusal `WIDGETS_UNSUPPORTED`; the page is not shown, and the agent is told to publish it or say it in text. A cc whose bridge has no `followHeightOf` shows the page blank.
 - **Conductor convention:** the plugin's `show-artifact` convention (on by default while the plugin is enabled) tells the conductor to use the tool only when text cannot show the thing or `AskUserQuestion` cannot ask it, and to publish large or lasting pages instead. Workers have the tool too.
 
 ### Getting an answer back
@@ -134,7 +136,7 @@ Known limits:
 - Relative URLs resolve under the plugin and find nothing. `ccArtifact.report()` is not available: use `ccChat.reply()`; it goes to this chat, not to a publishing session.
 - Rewinding past a reply removes it from `onReplies`.
 - `prefers-color-scheme` follows the OS, not cc. A page that sets only a text or only a background colour can be unreadable in one theme.
-- The page cannot size itself; taller content scrolls.
+- A page taller than its given `height`, or than cc's maximum when none is given, scrolls inside itself.
 - A conductor that is already running gets the tool and the convention at its next spawn or resume.
 - Rendering is verified in Chromium only.
 

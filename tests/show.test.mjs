@@ -8,12 +8,12 @@ import { PLUGIN_ID } from '../src/links.js';
 import { fixtureFile, publish, startApp } from './_helpers.mjs';
 
 const ARGS = { html: '<p>hello</p>', title: 'A diagram' };
-const DEFAULT_WIDGET = { version: 1, path: '/widget/show', title: 'A diagram', fit: 'stretch', height: 400 };
+const DEFAULT_WIDGET = { version: 1, path: '/widget/show', title: 'A diagram', fit: 'stretch' };
 
 /** show_artifact as cc calls it from a session: a text call that offers widgets. */
 const show = async (app, args = ARGS) => (await app.mcp('show_artifact', args, undefined, 'text', { widgetVersion: 1 })).data;
 
-test('html and title alone answer {text, widget} with the defaults and no width', async (t) => {
+test('html and title alone answer {text, widget} with no width or height', async (t) => {
   const app = await startApp(t);
   const reply = await show(app);
   assert.deepEqual(Object.keys(reply).sort(), ['text', 'widget']);
@@ -21,9 +21,9 @@ test('html and title alone answer {text, widget} with the defaults and no width'
   assert.deepEqual(reply.widget, DEFAULT_WIDGET);
 });
 
-test('each fit gives its widget; scale and fixed get the default width', async (t) => {
+test('each fit gives its widget with a given height; scale and fixed get the default width', async (t) => {
   const app = await startApp(t);
-  assert.deepEqual((await show(app, { ...ARGS, fit: 'stretch', width: 900 })).widget, DEFAULT_WIDGET);
+  assert.deepEqual((await show(app, { ...ARGS, fit: 'stretch', width: 900, height: 200 })).widget, { ...DEFAULT_WIDGET, height: 200 });
   for (const fit of ['scale', 'fixed']) {
     assert.deepEqual((await show(app, { ...ARGS, fit })).widget, { ...DEFAULT_WIDGET, fit, width: 720 });
     assert.deepEqual((await show(app, { ...ARGS, fit, width: 300, height: 200 })).widget, { ...DEFAULT_WIDGET, fit, width: 300, height: 200 });
@@ -42,7 +42,7 @@ test('values at each limit pass', async (t) => {
 test('a value past a limit, an unknown key, a blank title and an empty html are INVALID_ARGUMENT', async (t) => {
   const app = await startApp(t);
   const bad = [
-    { ...ARGS, width: 39 }, { ...ARGS, width: 2001 }, { ...ARGS, height: 19 }, { ...ARGS, height: 2001 }, { ...ARGS, height: 100.5 },
+    { ...ARGS, width: 39 }, { ...ARGS, width: 2001 }, { ...ARGS, height: 19 }, { ...ARGS, height: 2001 }, { ...ARGS, height: 100.5 }, { ...ARGS, height: null },
     { ...ARGS, title: 'x'.repeat(121) }, { ...ARGS, title: ' \n ' }, { ...ARGS, title: '' }, { ...ARGS, html: '' }, { ...ARGS, html: 5 },
     { ...ARGS, fit: 'cover' }, { ...ARGS, extra: 1 }, { title: 'x' }, { html: 'x' },
   ];
@@ -128,8 +128,12 @@ async function widgetPage(onFirstWrite = () => {}) {
     const window = {};
     const doc = {
       writes: 0,
-      open() {},
-      write() { if (this.writes++ === 0) onFirstWrite(window, frames.length); },
+      open() { this.followed = false; },
+      write() {
+        if (this.writes++ > 0) return;
+        this.followedAtFirstWrite = this.followed;
+        onFirstWrite(window, frames.length);
+      },
       close() {},
       querySelector: () => ({}),
     };
@@ -138,7 +142,13 @@ async function widgetPage(onFirstWrite = () => {}) {
     return frame;
   };
   vm.runInNewContext(await fsp.readFile(new URL('../assets/show.js', import.meta.url), 'utf8'), {
-    window: { ccBridge: { onToolCall: (fn) => { draw = fn; }, sendReply: async (text) => { sent.push(text); return answer; } } },
+    window: {
+      ccBridge: {
+        onToolCall: (fn) => { draw = fn; },
+        sendReply: async (text) => { sent.push(text); return answer; },
+        followHeightOf: (frame) => { frame.contentDocument.followed = true; },
+      },
+    },
     document: { documentElement: { classList: { contains: () => false } }, createElement, body: { appendChild() {} } },
     MutationObserver: class { observe() {} },
   });
@@ -195,6 +205,13 @@ test('other html draws a new frame and drops the old page\'s subscribers', async
   page.push(['yes'], '<p>other</p>');
   assert.equal(page.frames.length, 2);
   assert.deepEqual(seen, [[1, 0], [2, 0], [2, 1]]);
+});
+
+test('cc\'s bridge follows each drawn page from before its first write', async () => {
+  const page = await widgetPage();
+  page.push([], '<p>one</p>');
+  page.push([], '<p>two</p>');
+  assert.deepEqual(page.frames.map((frame) => frame.contentDocument.followedAtFirstWrite), [true, true]);
 });
 
 test('the tool description names exactly the ccChat functions a page gets', async () => {

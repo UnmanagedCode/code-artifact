@@ -26,6 +26,7 @@
     document.body.appendChild(frame);
     var doc = frame.contentDocument;
     doc.open();
+    window.ccBridge.followHeightOf(frame); // after open(), which drops listeners, and before the page can add its own
     frame.contentWindow.ccChat = chat; // before any write, so the page's first script has it
     doc.write('<!doctype html><style>' + themeCss() + '</style>');
     themeStyle = doc.querySelector('style');

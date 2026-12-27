@@ -695,11 +695,11 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "html": { "type": "string", "minLength": 1, "description": "A complete HTML document or a fragment." },
+            "html": { "type": "string", "minLength": 1, "description": "A complete HTML document or a fragment. To centre vertically use `min-height: 100vh` with `box-sizing: border-box`, never `height: 100vh`, which cuts off the top out of reach. Put wide content such as a table in its own `overflow-x: auto` box, or part of it can be hidden with no scrollbar." },
             "title": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S", "description": "Caption shown above the page." },
-            "fit": { "type": "string", "enum": ["stretch", "scale", "fixed"], "default": "stretch", "description": "stretch: as wide as the chat, so the layout must reflow, down to about 340 px on a phone. scale: laid out at width x height, then shrunk as a whole to fit; for a drawing or mockup with a fixed layout. fixed: always width x height, scrolling sideways in a narrower chat; for content that must stay full size." },
+            "fit": { "type": "string", "enum": ["stretch", "scale", "fixed"], "default": "stretch", "description": "stretch: as wide as the chat, so the layout must reflow, down to about 340 px on a phone. scale: laid out at `width`, then shrunk as a whole to fit; for a drawing or mockup with a fixed layout. fixed: always `width` wide, scrolling sideways in a narrower chat; for content that must stay full size." },
             "width": { "type": "integer", "minimum": 40, "maximum": 2000, "default": 720, "description": "Layout width in px for scale and fixed; ignored for stretch." },
-            "height": { "type": "integer", "minimum": 20, "maximum": 2000, "default": 400, "description": "Height in px. Taller content scrolls inside the page." }
+            "height": { "type": "integer", "minimum": 20, "maximum": 2000, "description": "Leave out: the space follows the page's height. Give a fixed height in px only for a page that fills its viewport (a map, canvas or full-height layout) or changes by itself (a timer, live content)." }
           },
           "required": ["html", "title"]
         }

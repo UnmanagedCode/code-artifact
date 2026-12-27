@@ -1,13 +1,13 @@
 // Real-browser check of show_artifact: a host page standing in for cc frames the widget page through a proxy that mounts a
-// sandboxed backend at plugins/code-artifact/, serves a stub /pluginBridge.js, hands the page a real call's arguments and keeps the replies it sends.
+// sandboxed backend at plugins/code-artifact/, serves cc's real /pluginBridge.js, hands the page a real call's arguments and keeps the replies it sends.
 // A second port plays the CDN, so nothing leaves loopback.
-// Run: node harness/playwright/show.mjs   (export CC_PROJECTS_ROOT outside cc)
+// Run: CC_CHECKOUT=<code-conductor checkout> node harness/playwright/show.mjs   (export CC_PROJECTS_ROOT outside cc)
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BROWSER } from './resolve.mjs';
+import { bridgeFile, BROWSER } from './resolve.mjs';
 
 const { bootServer, withPage } = await import(BROWSER);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +15,7 @@ const ROOT = path.resolve(HERE, '..', '..');
 const outDir = path.join(HERE, 'out');
 mkdirSync(outDir, { recursive: true });
 const MOUNT = '/plugins/code-artifact';
+const BRIDGE = readFileSync(bridgeFile());
 
 // The same sandbox as seed.mjs: an empty PROJECTS_ROOT keeps the boot migration off the real store.
 const boot = () => bootServer({
@@ -32,6 +33,7 @@ const CDN_FILES = {
   '/defer.js': ['text/javascript', "window.log.push('defer');"],
   '/module.js': ['text/javascript', "window.log.push('module');"],
   '/style.css': ['text/css', '#styled { border-top: 7px solid rgb(200, 0, 0); }'],
+  '/late.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="gray"/></svg>'],
 };
 const cdn = http.createServer((req, res) => {
   if (req.url === '/hang.js') return; // never answers
@@ -40,35 +42,8 @@ const cdn = http.createServer((req, res) => {
   res.end(file?.[1] ?? '');
 });
 
-// The parts of cc's bridge the widget page relies on: the theme mirror, `ready`, `onToolCall` for messages from the parent, and `sendReply`.
-const BRIDGE = `(function () {
-  var host = window.parent.document.documentElement, root = document.documentElement, call = null, subscribers = [], pending = {}, sent = 0;
-  var sync = function () { root.classList.toggle('dark', host.classList.contains('dark')); };
-  sync();
-  new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['class'] });
-  window.ccBridge = {
-    onToolCall: function (fn) { subscribers.push(fn); if (call) fn(call); },
-    sendReply: function (text) {
-      var id = 'r' + ++sent;
-      window.parent.postMessage({ cc: 1, type: 'sendReply', id: id, text: text }, window.location.origin);
-      return new Promise(function (resolve) { pending[id] = resolve; });
-    },
-  };
-  window.addEventListener('message', function (ev) {
-    if (ev.origin !== window.location.origin || ev.source !== window.parent) return;
-    if (ev.data.type === 'result' && pending[ev.data.id]) {
-      pending[ev.data.id](ev.data.ok ? { ok: true } : { ok: false, code: ev.data.code });
-      delete pending[ev.data.id];
-    }
-    if (ev.data.type !== 'toolCall') return;
-    call = ev.data;
-    subscribers.forEach(function (fn) { fn(call); });
-  });
-  document.addEventListener('DOMContentLoaded', function () { window.parent.postMessage({ cc: 1, type: 'ready' }, window.location.origin); });
-})();`;
-
 // The chat: it keeps the call (`widget`, `args`, `replies`) and posts it to the page on `ready`, as cc does live and after a
-// reload, and again after each reply.
+// reload, and again after each reply. A widget with no height gets `followHeight` and takes each height the page reports.
 const hostPage = ({ widget, args, replies }) => `<!doctype html>
 <html class="">
 <head>
@@ -86,11 +61,15 @@ if (sessionStorage.dark) document.documentElement.className = 'dark';
 const call = ${JSON.stringify({ widget, args, replies }).replace(/</g, '\\u003c')};
 const frame = document.getElementById('widget');
 caption.textContent = call.widget.title;
-frame.style.height = call.widget.height + 'px';
+if (call.widget.height) frame.style.height = call.widget.height + 'px';
 window.postCall = () => frame.contentWindow.postMessage({ cc: 1, type: 'toolCall', toolUseId: 't1', tool: 'show_artifact', arguments: call.args, result: '', replies: call.replies }, location.origin);
 window.addEventListener('message', async (e) => {
   if (e.source !== frame.contentWindow) return;
-  if (e.data.type === 'ready') postCall();
+  if (e.data.type === 'ready') {
+    postCall();
+    if (!call.widget.height) frame.contentWindow.postMessage({ cc: 1, type: 'followHeight' }, location.origin);
+  }
+  if (e.data.type === 'height') frame.style.height = e.data.height + 'px';
   if (e.data.type !== 'sendReply') return;
   const answer = await (await fetch('/reply', { method: 'POST', body: e.data.text })).json();
   frame.contentWindow.postMessage({ cc: 1, type: 'result', id: e.data.id, ...answer }, location.origin);
@@ -176,6 +155,24 @@ ccChat.onReplies((replies) => { if (seen === 'not called') seen = [...replies]; 
 window.atLoad = seen;
 </script>`;
 
+// Content that changes its height on demand: a late block, a late image, a <details> and an answered state.
+const GROWING = `<p>${'Long running text that wraps onto more lines as the page gets narrower. '.repeat(6)}</p>
+<details><summary>More</summary><p>Hidden detail.</p><p>Another line.</p></details>
+<div id="late"></div>
+<div id="answer"></div>
+<script>
+const late = document.getElementById('late');
+window.addBlock = () => late.append(Object.assign(document.createElement('p'), { textContent: 'Added late' }));
+window.addImage = () => late.append(Object.assign(new Image(), { src: '${cdnUrl}/late.svg' }));
+ccChat.onReplies((replies) => { document.getElementById('answer').innerHTML = replies.map((r) => '<p>Answered: ' + r + '</p>').join(''); });
+</script>`;
+
+/** Waits until the frame is exactly as tall as its content (`scrollHeight` would also pass a frame that is too tall). */
+const fits = (inner, { equals = null, above = 0 } = {}) => inner.waitForFunction(({ equals, above }) =>
+  Math.ceil(document.documentElement.getBoundingClientRect().height) === innerHeight
+    && (equals === null || innerHeight === equals) && innerHeight > above, { equals, above });
+const heightOf = (inner) => inner.evaluate(() => innerHeight);
+
 const luminance = (rgb) => {
   const [r, g, b] = rgb.match(/[\d.]+/g).map(Number);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
@@ -209,8 +206,8 @@ try {
   await withPage(async (page) => {
     watch(page);
 
-    // 1. A complete document.
-    await show({ html: COMPLETE, title: 'Complete document' });
+    // 1. A complete document. The height is declared, so that step 3 has a page that scrolls.
+    await show({ html: COMPLETE, title: 'Complete document', height: 300 });
     let { inner } = await open(page);
     await inner.waitForFunction(() => window.log?.includes('load'));
     assert.deepEqual(await inner.evaluate(() => window.log), ['head', 'after-library', 'body-end', 'defer', 'module', 'DOMContentLoaded', 'load']);
@@ -315,6 +312,36 @@ try {
     assert.equal(current.sends, 1);
   });
 
+  // 10. With no height the space follows the page.
+  for (const [viewport, narrower] of [[{ width: 900, height: 700 }, { width: 600, height: 700 }], [{ width: 360, height: 740 }, { width: 300, height: 740 }]]) {
+    await withPage(async (page) => {
+      watch(page);
+      for (const [title, html] of [['Whole document', `<!DOCTYPE html><html><head><title>t</title></head><body>${GROWING}</body></html>`], ['Fragment', GROWING]]) {
+        await page.setViewportSize(viewport);
+        await show({ html, title });
+        const { inner } = await open(page);
+        await inner.waitForSelector('#answer', { state: 'attached' });
+        await fits(inner);
+        await inner.evaluate(() => window.addBlock());
+        await fits(inner);
+        await inner.evaluate(() => window.addImage());
+        await inner.waitForFunction(() => document.querySelector('img').naturalHeight > 0);
+        await fits(inner);
+        const closed = await heightOf(inner);
+        await inner.click('summary');
+        await fits(inner, { above: closed });
+        await inner.click('summary');
+        await fits(inner, { equals: closed });
+        await inner.evaluate(() => window.ccChat.reply('Yes'));
+        await inner.getByText('Answered: Yes').waitFor();
+        await fits(inner, { above: closed });
+        const wide = await heightOf(inner);
+        await page.setViewportSize(narrower);
+        await fits(inner, { above: wide });
+      }
+    }, { viewport });
+  }
+
   // 5 and the screenshots: desktop and phone, light and dark.
   for (const [vname, viewport] of [['desktop', { width: 900, height: 700 }], ['phone', { width: 360, height: 740 }]]) {
     for (const scheme of ['light', 'dark']) {
@@ -327,11 +354,12 @@ try {
           const { inner } = await open(page);
           await inner.waitForLoadState('load');
           await inner.waitForSelector(name === 'show-document' ? '#far' : '#h', { state: 'attached' });
+          await fits(inner);
           if (name === 'show-fragment') {
             assert.ok(await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `fragment overflows at ${vname}`);
           }
           const file = path.join(outDir, `${name}-${vname}-${scheme}.png`);
-          await page.screenshot({ path: file, animations: 'disabled' });
+          await page.screenshot({ path: file, animations: 'disabled', fullPage: true });
           shots.push(file);
         }
       }, { viewport });
