@@ -101,15 +101,18 @@ test('GET widget/show answers without a store, only cc\'s origin may frame it, a
 
 test('the widget path reaches the page under the mount, and the page reaches cc\'s bridge from there', async (t) => {
   const app = await startApp(t);
-  const { widget } = await show(app);
   const mount = `/plugins/${PLUGIN_ID}`;
-  const url = new URL(`${mount}${widget.path}`, 'http://cc.test');
-  const page = await app.get(url.pathname.slice(mount.length));
-  assert.equal(page.status, 200);
-  const bridge = /<script src="([^"]*pluginBridge\.js)"/.exec(page.text)[1];
-  assert.equal(new URL(bridge, url).pathname, '/pluginBridge.js');
-  const own = /<script src="([^"]*_page\/show\.js)"/.exec(page.text)[1];
-  assert.equal((await app.get(new URL(own, url).pathname.slice(mount.length))).status, 200);
+  // With `dir` the page is served two levels deeper.
+  for (const args of [ARGS, { ...ARGS, dir: path.dirname(await fixtureFile(t, 'a.txt', 'x')) }]) {
+    const { widget } = await show(app, args);
+    const url = new URL(`${mount}${widget.path}`, 'http://cc.test');
+    const page = await app.get(url.pathname.slice(mount.length));
+    assert.equal(page.status, 200);
+    const bridge = /<script src="([^"]*pluginBridge\.js)"/.exec(page.text)[1];
+    assert.equal(new URL(bridge, url).pathname, '/pluginBridge.js');
+    const own = /<script src="([^"]*_page\/show\.js)"/.exec(page.text)[1];
+    assert.equal((await app.get(new URL(own, url).pathname.slice(mount.length))).status, 200);
+  }
 });
 
 test('GET _page/show.js serves assets/show.js as JavaScript', async (t) => {

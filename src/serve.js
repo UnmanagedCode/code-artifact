@@ -164,8 +164,8 @@ function appSubOk(sub) {
   });
 }
 
-/** The routes that serve published content: a/…, raw/…, dl/…, the page assets, and show_artifact's widget page. `apps` is the app host. */
-export function contentRouter(getStore, apps) {
+/** The routes that serve published content: a/…, raw/…, dl/…, the page assets, and show_artifact's widget page. `apps` is the app host, `folders` serves the folder of a shown page. */
+export function contentRouter(getStore, apps, folders) {
   const r = express.Router();
 
   r.get('/_page/:file', (req, res, next) => {
@@ -174,10 +174,22 @@ export function contentRouter(getStore, apps) {
     return res.sendFile(asset[1], { root: asset[0], dotfiles: 'deny' }, (err) => { if (err) next(err); });
   });
 
-  r.get(SHOW_PATH, (req, res) => {
+  const sendShowPage = (req, res) => {
     res.set({ 'Cache-Control': 'no-cache', 'Content-Security-Policy': SHOW_CSP });
     res.type('html').send(showPage({ prefix: rootPrefix(req.path) }));
-  });
+  };
+  r.get(SHOW_PATH, sendShowPage);
+
+  // A call with `dir`: the widget page at `<address>/`, so the page it writes resolves relative URLs there; anything after is a file.
+  r.get(`${SHOW_PATH}/*`, wrap(async (req, res, next) => {
+    const sub = req.path.slice(SHOW_PATH.length + 1);
+    const slash = sub.indexOf('/');
+    if (slash < 1) return plain(res, 404, 'Not found');
+    const rest = sub.slice(slash + 1);
+    if (rest === '') return sendShowPage(req, res);
+    // Express has already answered 400 for a bad escape.
+    return folders.send(req, res, next, sub.slice(0, slash), decodeURIComponent(rest));
+  }));
 
   r.get('/a/*', wrap(async (req, res, next) => {
     const m = /^\/a\/([^/]+)(\/.*)?$/.exec(req.path);

@@ -38,13 +38,15 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 | `list_artifacts` | project, kind | `{artifacts:[record]}`, newest latest version first; each `record` is the `get_artifact` shape, every version included (the same body as REST `GET api/artifacts`) | A header, then one line per artifact showing its latest version only; the header points at `get_artifact` for the rest. `No artifacts.` when empty |
 | `get_artifact` | **artifact** | the stored record plus `link` and a `versionLink` per version; an app record adds `app:{status, version, error, since}` | A lead sentence, `link`, (app) the `app.status` line, then one line per version, oldest first |
 | `delete_artifact` | **artifact**, version | `{deleted:"artifact", id}` or `{deleted:"version", id, version, latest}` | One sentence naming the artifact (and the version and the new latest) |
-| `show_artifact` | **html**, **title**, fit, width, height | none: no `outputSchema`, so cc never calls it in json | A sentence saying the page is shown, plus `widget` |
+| `show_artifact` | **html**, **title**, dir, fit, width, height | none: no `outputSchema`, so cc never calls it in json | A sentence saying the page is shown, plus `widget` |
 
 - `kind` is one of `KINDS` (`src/kinds.js`). The tool set has no process lifecycle: Start, Stop and logs are REST only.
 - `project` matches `^[a-zA-Z0-9._-]+$` (at most 100 characters); `artifact` matches `ID_RE` (`src/links.js`).
 - `update_artifact` refuses a `project` key with `PROJECT_FIXED`.
-- `show_artifact` answers `{text, widget:{version:1, path:"/widget/show", title, fit, height?, width?}}`, the reply field of cc's chat widgets; `height` is there only when the call gives it, and `width` is left out for `fit:"stretch"`. Limits, enum and defaults are in `src/show.js`. Without `widgetVersion` it refuses `WIDGETS_UNSUPPORTED`, before checking the arguments.
+- `show_artifact` answers `{text, widget:{version:1, path, title, fit, height?, width?}}`, the reply field of cc's chat widgets. `path` is `/widget/show` without `dir` and `/widget/show/<address>/` with it; a `path` over `WIDGET_PATH_MAX` (`src/show.js`) is `INVALID_ARGUMENT`. `height` is there only when the call gives it, and `width` is left out for `fit:"stretch"`. Limits, enum and defaults are in `src/show.js`. Without `widgetVersion` it refuses `WIDGETS_UNSUPPORTED`, before checking the arguments.
 - **Permanent:** every chat that showed a page keeps naming `widget/show` and passing `arguments.html`, and pages in old chats call `ccChat.reply` and `ccChat.onReplies`. None of these is ever renamed.
+- **Permanent:** saved chats keep a folder's `<address>`: the unpadded base64url of `JSON.stringify([system, remoteId, dir])`, e.g. of `["local",null,"/tmp/shots"]`. Every address ever answered must still decode.
+- `dir` is on the System that `GET /api/projects/<caller.project>/location` names; it is local standalone or without a `caller.project`.
 
 ## Refusal codes
 
@@ -53,8 +55,8 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 | Code | REST status | Meaning |
 |---|---|---|
 | `INVALID_ARGUMENT` | 400 | Unknown key, wrong type or length, bad format |
-| `PATH_NOT_ABSOLUTE` | 400 | `path` is relative |
-| `PATH_NOT_FOUND` | 404 | `path` does not exist |
+| `PATH_NOT_ABSOLUTE` | 400 | `path` or `dir` is relative |
+| `PATH_NOT_FOUND` | 404 | `path` or `dir` does not exist |
 | `UNSUPPORTED_SOURCE` | 422 | Neither a regular file nor a directory |
 | `UNSAFE_ENTRY` | 422 | Symlink, hardlink, device, fifo, `..`, absolute or backslash path; the message names the relative path |
 | `BAD_ARCHIVE` | 422 | Unreadable `.tar.gz` |
@@ -65,12 +67,12 @@ The UI document (`/`) routes on its query string (`parseRoute`, `routeSearch` an
 | `APP_MANIFEST_INVALID` | 422 | `artifact.json` is over 16 KiB, not UTF-8 JSON, not an object, has an unknown key, or has a bad `start`, `install` or `prefix` |
 | `NOT_AN_APP` | 409 | `api/apps/:id/…` on an artifact that is not an app |
 | `PROJECT_REQUIRED` | 400 | No user project and none passed |
-| `PROJECT_UNKNOWN` | 404 | cc does not know the explicit project |
+| `PROJECT_UNKNOWN` | 404 | cc does not know the explicit project, or the caller's project of a call with `dir` |
 | `PROJECT_FIXED` | 400 | `project` passed to an update |
 | `ARTIFACT_UNKNOWN` | 404 | No such artifact |
 | `VERSION_UNKNOWN` | 404 | No such version |
 | `LAST_VERSION` | 409 | Deleting an artifact's only version |
-| `CC_UNREACHABLE` | 502 | cc could not answer the project check |
+| `CC_UNREACHABLE` | 502 | cc could not answer the project check or the location of a `dir`, or could not check a remote `dir` |
 | `STORE_UNCONFIGURED` | 503 | `CONDUCTOR_PLUGIN_DATA_DIR` is unset, empty or not an absolute path |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | REST only: a mutating request without a JSON content type |
 | `WIDGETS_UNSUPPORTED` | 501 | MCP only: `show_artifact` on a call that offers no `widgetVersion` |
@@ -118,12 +120,30 @@ Every non-GET/HEAD/OPTIONS request needs `Content-Type: application/json` (else 
 | `GET dl/:id/:n` | `Content-Disposition: attachment`: the stored file (`Content-Type` from its extension), or a `<id>-v<n>.tar.gz` of a static site's or an app's published tree; a sandboxing CSP (`DL_CSP` in `src/serve.js`: `sandbox; default-src 'none'; …`, no script source) in place of the plugin CSP; `nosniff` |
 | `GET _page/page.css`, `_page/fallback.css`, `_page/theme-init.js`, `_page/nav.js`, `_page/app-page.js`, `_page/relay.js`, `_page/update-check.js` | Assets of the server-rendered pages |
 | `GET widget/show` | The chat widget page of `show_artifact`: constant, needs no store, ignores the query string; loads cc's `pluginBridge.js` and `_page/show.js`, which draws `arguments.html` from `ccBridge.onToolCall` and from nowhere else; `Cache-Control: no-cache`; `Content-Security-Policy: frame-ancestors 'self'` |
+| `GET widget/show/<address>/` | The same page as `widget/show`, with the same headers, for a call with `dir`; without the trailing slash it is 404 |
+| `GET widget/show/<address>/<file>` | A file of the folder (**Folder files**) |
 | `GET _page/show.js` | The script of the widget page; draws the call, gives the shown page `ccChat` (see **Chat replies**) and calls `ccBridge.followHeightOf` on the frame it draws in |
 | `GET _page/report.js` | The `ccArtifact.report()` helper for artifact pages (see **Artifact reports**) |
 
 Per kind at the version root: `markdown` and `download` answer a page with the same header bar as the static wrapper (relative **Artifacts** link, title, badge and, on markdown, the Download link; the `download` page's bar has no Download link, its landing card does), followed by the `role="status"` region (any deeper subpath is 404; an image download's page embeds `<img src="…dl/<id>/<n>">`, relative, the page's concrete version); `static` answers a plugin-rendered wrapper page (the shared page shell: bridge, theme, `nav.js`; a header bar with a relative **Artifacts** link to `?project=<name>`, title, `v<n>` latest or pinned and the Download link; and a same-origin iframe, not sandboxed) at any safe subpath, whose iframe `src` is the relative URL `raw/<id>/<n>/<subpath>` (the current latest `n` for a latest URL; a query string is forwarded). The raw route serves the files: `index.html` for a directory URL, a relative `301` for a directory without a trailing slash, never a listing, never a dotfile. A path segment that is empty, `.`/`..`, dot-led, or holds `/`, `\` or NUL after decoding is 404, as is anything whose real path leaves the version's `content/`.
 
 Every artifact page (`a/<id>/…` and `a/<id>/v/<n>/…`, every kind; not an app's pinned page of a version that does not run) carries `data-update-api` (the relative URL of `api/artifacts/<id>`) and `data-shown-version` (its `n`) on `<body>`, an always-present empty `<div data-role="update" role="status">`, and `<script src="…_page/update-check.js" defer>`. The script polls `GET api/artifacts/:id` (`cache: 'no-store'`): the last entry of `versions` is the latest; the shown `n` absent from `versions` means it was deleted; `404` with `code: ARTIFACT_UNKNOWN` is final and stops the polling; any other status, a non-JSON body or a network error changes nothing. Each request is aborted after `REQUEST_TIMEOUT_MS` (`assets/update-check.js`), so a request that never settles cannot end the polling. A pinned page also carries `data-latest-url`: the relative URL of `a/<id><sub-path>` plus the query string, which its notice's link opens; a latest page carries none.
+
+### Folder files
+
+`widget/show/<address>/<file>` serves `<file>`, percent-decoded once, from the folder of `show_artifact`'s `dir`. The content is read at each request.
+
+| `Sec-Fetch-Site` | Answer |
+|---|---|
+| `same-origin` | The file, with no CSP |
+| `cross-site`, `same-site` (another port included) | `403`; nothing is read |
+| `none`, or absent (plain HTTP to a host that is not loopback) | The file, with `Content-Security-Policy: sandbox allow-scripts` |
+
+- Every answer past the address check sends `Vary: Sec-Fetch-Site`. A file sends `Cache-Control: no-cache`, an `ETag` and the `Content-Type` of the requested name's extension.
+- `404`: a bad address, a NUL in `<file>`, a folder, or a file that is missing or whose real path is outside the real path of the folder; also a remote file the command cannot read. Dotfiles are served. A bad percent escape is `400`.
+- A local file is streamed, with `Range` and `Last-Modified`, at any size.
+- A remote file is read through cc's `POST /api/exec`: at most `REMOTE_READS` at once, the rest wait; no `Range`; over `REMOTE_FILE_MAX` is `413`; any other failure is `502` (logged). The limits are in `src/folders.js`.
+- Error answers are plain text and keep the plugin CSP.
 
 ## Artifact reports
 
