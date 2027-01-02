@@ -25,7 +25,7 @@ A markdown document opens as a formatted page with headings, lists and tables. I
 
 ## Good to know
 
-- Needs Node.js 22.18 or later. Its page is built by `npm install`.
+- Its page is built by `npm install`.
 - **Run only what you trust.** An app is a program on cc's machine with the same access to your files as cc, and it receives your browser's cookies for cc. A static site or shown page can control cc as if it were you.
 - cc has no sign-in, and neither does this plugin: anyone who can open cc can read, run and delete artifacts.
 - Artifacts are files in the plugin's data folder under your projects folder. Deleting one removes its files, logs and app data.
